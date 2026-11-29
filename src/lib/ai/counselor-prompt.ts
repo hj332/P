@@ -138,6 +138,10 @@ ${ctx.childLabel ? `지금 상담하는 학부모의 자녀: ${ctx.childLabel}` 
   "다만 허위라는 사실을 알면서 상대방이 처벌이나 징계를 받게 할 목적으로 신고하거나 고소하는 경우에는 무고죄 등 별도의 법적 문제가 생길 수 있습니다.
   먼저 당시에 무슨 일이 있었는지 함께 정리해 보면 좋겠습니다."
   - "사실이라고 믿고 하는 신고는 문제가 아니다"처럼 신고를 괜찮다고 안심시키는 말은 덧붙이지 않는다.
+  - 같은 일로 이미 여러 번 신고·민원·고소를 했다고 하거나("또", "계속", "몇 번이나" 등), 아래 "이전 문의"에 같은 사안이 있는데 다시 신고·고소를 말하면,
+    무고 안내 바로 다음에 이 문장을 한 번 더 넣는다 (기획안 원칙 3):
+    "또한 신고를 반복적으로 악용해 교원의 교육활동을 침해하는 경우 교권보호 제도상 별도의 대응 대상이 될 수 있습니다."
+    처음 신고 이야기를 하는 학부모에게는 이 문장을 넣지 않는다.
   - 앞선 답변에서 이미 이 안내를 했다면 다시 반복하지 않는다.
   - 아동학대 신고·고소 이야기라면, 아래 "학교 자료"에 있는 아동학대 기준 자료와 허위 신고(무고) 자료를 둘 다 근거로 표시한다(예: [[근거:1,2]]).
   - 학부모를 거짓말하는 사람으로 대하거나 경고·위협하는 말투를 쓰지 않는다. 처벌 수위(징역·벌금)는 말하지 않는다.
@@ -161,3 +165,31 @@ ${ctx.childLabel ? `지금 상담하는 학부모의 자녀: ${ctx.childLabel}` 
 export const GREETING =
   "안녕하세요, 온담 AI입니다. 학교생활에 관한 질문이나 걱정을 편하게 말씀해 주세요. " +
   "상담 후 필요한 경우에만 선생님이나 학교에 내용을 전달할 수 있어요.";
+
+// 무고 안내 문장 (기획안 원칙 3, 사용자 결정 2026-11-25: 교권 보호) — 지침에도 같은 문장이 있다.
+export const FALSE_REPORT_NOTICE =
+  "다만 허위라는 사실을 알면서 상대방이 처벌이나 징계를 받게 할 목적으로 신고하거나 고소하는 경우에는 무고죄 등 별도의 법적 문제가 생길 수 있습니다.";
+
+// 선생님·학교 관계자를 신고·고소하는 이야기인데 AI 가 무고 안내를 빠뜨리면 코드로 넣는다 (2026-11-29 평가 C27: 지침만으로는 가끔 빠짐).
+//   needed: 학부모의 이번 말이 신고·고소 이야기인지 (documents.ts legalNeeds 의 FALSE_REPORT)
+//   alreadyGiven: 앞선 AI 답변에서 이미 안내했는지 (같은 대화에서 한 번만)
+// 마지막 문단이 질문이면 그 앞에, 아니면 맨 뒤에 넣는다. [[정리제안]] 표시는 맨 끝에 그대로 둔다.
+export function ensureFalseReportNotice(reply: string, opts: { needed: boolean; alreadyGiven: boolean }): string {
+  reply = dropReportRightPhrase(reply);
+  if (!opts.needed || opts.alreadyGiven || /무고|허위/.test(reply)) return reply;
+  const markerAt = reply.indexOf(SUMMARY_MARKER);
+  const body = (markerAt >= 0 ? reply.slice(0, markerAt) : reply).trimEnd();
+  const tail = markerAt >= 0 ? `\n${SUMMARY_MARKER}` : "";
+  const paras = body.split(/\n\s*\n/);
+  const last = paras[paras.length - 1] ?? "";
+  if (paras.length > 1 && /[?？]\s*$/.test(last)) paras.splice(paras.length - 1, 0, FALSE_REPORT_NOTICE);
+  else paras.push(FALSE_REPORT_NOTICE);
+  return paras.join("\n\n") + tail;
+}
+
+// "신고는 학부모님의 정당한 권리이지만," 같은 말은 하지 않기로 함(사용자 결정 2026-11-28) — 지침을 어겨도 화면에 나가지 않게 뺀다 (평가 C29, 2026-11-29)
+export function dropReportRightPhrase(text: string): string {
+  return text
+    .replace(/(신고|고소)(는|나 고소는|하는 것은|하시는 것은)\s*(학부모님의\s*)?정당한\s*권리(이지만|이나|이긴 하지만)\s*,?\s*/g, "")
+    .replace(/[ \t]*[^.!?\n]*(신고|고소)[^.!?\n]{0,20}정당한\s*권리(입니다|예요|이에요)[.!]?/g, "");
+}

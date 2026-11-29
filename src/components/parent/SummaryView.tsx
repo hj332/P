@@ -250,6 +250,7 @@ function Rows({
   onChange: (key: keyof Summary, value: string) => void;
 }) {
   return (
+    <>
     <ol className="m-0 flex list-none flex-col gap-3.5 p-0">
       {SUMMARY_ROWS.map((row, i) => (
         <li
@@ -288,6 +289,18 @@ function Rows({
         </li>
       ))}
     </ol>
+    {/* AI 안내 내용 (기획안 4장) — AI 가 정리한 기록이라 고칠 수 없고, 선생님께 함께 전달된다 */}
+    {summary.guidance && (
+      <div className="flex flex-col gap-1.5 rounded-[20px] border border-dashed border-[#CFE3C4] bg-[#FAFCF8] px-5 py-4 sm:px-7">
+        <span className="flex items-center gap-2 text-[15px] font-bold text-body">
+          <Icon name="info" size={18} />
+          AI 안내 내용
+          <span className="text-xs font-medium text-muted">상담 중 AI가 안내한 내용이에요 · 선생님께 함께 전달돼요 · 고칠 수 없어요</span>
+        </span>
+        <p className="m-0 text-base leading-[1.7] whitespace-pre-wrap text-[#24443A]">{summary.guidance}</p>
+      </div>
+    )}
+    </>
   );
 }
 

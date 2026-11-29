@@ -30,12 +30,40 @@ export function DocumentsManager({
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, startSave] = useTransition();
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const [askDelete, setAskDelete] = useState<string | null>(null);
 
-  async function loadTxt(file: File | undefined) {
+  // 파일 불러오기: .txt·.md 는 브라우저에서 바로, PDF 는 서버가 글자를 뽑아 준다 (등록 전 본문 칸에서 확인·수정)
+  async function loadFile(file: File | undefined) {
     if (!file) return;
+    setError(null);
+    setNotice(null);
+    if (/\.pdf$/i.test(file.name)) {
+      setReading(true);
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch(`/${area}/documents/extract`, { method: "POST", body: fd });
+        const out = (await res.json().catch(() => ({}))) as { text?: string; pages?: number; truncated?: boolean; error?: string };
+        if (!res.ok || !out.text) {
+          setError(out.error ?? "PDF 를 읽지 못했어요.");
+          return;
+        }
+        setBody(out.text);
+        if (!title) setTitle(file.name.replace(/\.pdf$/i, "").slice(0, DOC_TITLE_MAX));
+        setNotice(
+          `PDF ${out.pages ?? ""}쪽에서 글자를 불러왔어요. 줄바꿈이 어색하거나 개인정보가 섞이지 않았는지 확인한 뒤 등록해 주세요.` +
+            (out.truncated ? ` (길어서 앞 ${DOC_BODY_MAX.toLocaleString()}자만)` : ""),
+        );
+      } catch {
+        setError("PDF 를 보내지 못했어요. 잠시 후 다시 시도해 주세요.");
+      } finally {
+        setReading(false);
+      }
+      return;
+    }
     if (!/\.(txt|md)$/i.test(file.name)) {
-      setError("텍스트 파일(.txt)만 불러올 수 있어요. 한글(HWP)·PDF 는 본문을 복사해 붙여 넣어 주세요.");
+      setError("텍스트(.txt)·PDF 파일만 불러올 수 있어요. 한글(HWP)은 본문을 복사해 붙여 넣어 주세요.");
       return;
     }
     const text = await file.text();
@@ -155,7 +183,7 @@ export function DocumentsManager({
             <span className="flex flex-wrap items-center justify-between gap-2">
               본문
               <span className="text-xs font-normal text-muted">
-                {body.length.toLocaleString()} / {DOC_BODY_MAX.toLocaleString()}자 · 한글(HWP)·PDF 는 본문을 복사해 붙여 넣어 주세요
+                {body.length.toLocaleString()} / {DOC_BODY_MAX.toLocaleString()}자 · 한글(HWP)은 본문을 복사해 붙여 넣어 주세요
               </span>
             </span>
             <textarea
@@ -169,8 +197,17 @@ export function DocumentsManager({
           </label>
           <label className="flex w-fit cursor-pointer items-center gap-2 text-sm font-bold text-deep-green underline underline-offset-4">
             <Icon name="fileText" size={16} />
-            텍스트 파일(.txt) 불러오기
-            <input type="file" accept=".txt,.md,text/plain" className="sr-only" onChange={(e) => loadTxt(e.target.files?.[0])} />
+            {reading ? "PDF 읽는 중…" : "파일 불러오기 (.txt · PDF)"}
+            <input
+              type="file"
+              accept=".txt,.md,.pdf,text/plain,application/pdf"
+              className="sr-only"
+              disabled={reading}
+              onChange={(e) => {
+                void loadFile(e.target.files?.[0]);
+                e.target.value = ""; // 같은 파일을 다시 골라도 불러오게
+              }}
+            />
           </label>
           <p className="m-0 text-[13px] leading-[1.6] text-muted">
             학생·학부모 개인정보는 넣지 마세요. 등록한 자료는 {scope === "CLASS" ? `${classLabel ?? "우리 반"} 학부모님` : "우리 학교 학부모님"}의 AI 상담에서 근거로 쓰이고, 원문 보기로 볼 수 있어요.

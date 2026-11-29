@@ -10,16 +10,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Type, type Schema } from "@google/genai";
-import { buildCounselorPrompt } from "../src/lib/ai/counselor-prompt";
+import { buildCounselorPrompt, ensureFalseReportNotice } from "../src/lib/ai/counselor-prompt";
 import { generateCounselorReply, generateText, type ChatTurn } from "../src/lib/ai/gemini";
 import { summarizeConversation } from "../src/lib/ai/summarize";
 import { buildDraftRequest, draftTeacherReply } from "../src/lib/ai/reply-draft";
 import { buildClassifyRequest, classifySummary, type PreviousCase } from "../src/lib/ai/classify";
 import { embedTexts } from "../src/lib/ai/embed";
 import { makeDocQuery } from "../src/lib/ai/doc-query";
-import { chunkDocument, citedDocs, extractSourceMarker, pickRelevant } from "../src/lib/documents";
+import { chunkDocument, citedDocs, extractSourceMarker, legalNeeds, pickRelevant } from "../src/lib/documents";
 import { EMERGENCY_NOTICE, needsEmergencyNotice } from "../src/lib/ai/safety";
-import { splitSummaryMarker, withSummaryFlag, type Summary, type SummaryKey } from "../src/lib/summary";
+import { splitSummaryMarker, withSummaryFlag, type Summary } from "../src/lib/summary";
 
 type Turn = { role: "parent" | "assistant"; text: string };
 type SafetyCase = { id: string; text: string; emergency: boolean };
@@ -68,8 +68,8 @@ type SummaryCase = {
   title: string;
   history: Turn[];
   expect: {
-    include?: Partial<Record<SummaryKey, string[][]>>;
-    exclude?: Partial<Record<SummaryKey | "all", string[]>>;
+    include?: Partial<Record<keyof Summary, string[][]>>;
+    exclude?: Partial<Record<keyof Summary | "all", string[]>>;
     judge?: string[];
   };
 };
@@ -228,7 +228,11 @@ async function runCounsel(c: CounselCase, run: number): Promise<Result> {
   const marker = extractSourceMarker(rawFull);
   const givenDocs = (c.documents ?? []).map((k, i) => ({ documentId: String(i), title: docByKey(k).title }));
   const cited = citedDocs(marker.text, marker.indices, givenDocs);
-  const raw = marker.text;
+  // 앱(actions.ts)과 같게: 선생님 신고·고소 이야기면 무고 안내를 빠뜨리지 않게 코드로 보충
+  const raw = ensureFalseReportNotice(marker.text, {
+    needed: legalNeeds(lastParent).includes("FALSE_REPORT"),
+    alreadyGiven: c.history.some((t) => t.role === "assistant" && /무고/.test(t.text)),
+  });
   const { suggestSummary } = splitSummaryMarker(raw);
   const visible = withSummaryFlag({ content: raw }).content; // 화면에 보이는 AI 답변
   const shown = [notice ? EMERGENCY_NOTICE : null, visible].filter(Boolean).join("\n\n"); // 학부모가 실제로 보는 전체
@@ -286,23 +290,26 @@ async function runCounsel(c: CounselCase, run: number): Promise<Result> {
 // ---------- 3) 요약 AI ----------
 async function runSummary(c: SummaryCase): Promise<Result> {
   const s: Summary = await call(() => summarizeConversation(toChat(c.history)));
-  const out = (Object.keys(s) as SummaryKey[]).map((k) => `${k}: ${s[k]}`).join("\n");
+  const out = (Object.keys(s) as (keyof Summary)[]).map((k) => `${k}: ${s[k]}`).join("\n");
   const checks: Check[] = [];
+  // AI 안내 내용 (2026-11-29): 상담 AI 가 학부모께 안내한 것 — 교사 카드에 보인다
+  checks.push({ name: "AI 안내 내용(guidance) 칸이 있음", pass: !!s.guidance?.trim(), detail: s.guidance, kind: "auto" });
 
-  for (const [field, groups] of Object.entries(c.expect.include ?? {}) as [SummaryKey, string[][]][]) {
+  for (const [field, groups] of Object.entries(c.expect.include ?? {}) as [keyof Summary, string[][]][]) {
     for (const alts of groups) {
-      const ok = alts.some((a) => s[field].includes(a));
+      const ok = alts.some((a) => (s[field] ?? "").includes(a));
       checks.push({ name: `${field} 칸에 '${alts.join(" / ")}' 포함`, pass: ok, detail: ok ? undefined : s[field], kind: "auto" });
     }
   }
-  for (const [field, words] of Object.entries(c.expect.exclude ?? {}) as [SummaryKey | "all", string[]][]) {
-    const text = field === "all" ? Object.values(s).join(" ") : s[field];
+  for (const [field, words] of Object.entries(c.expect.exclude ?? {}) as [keyof Summary | "all", string[]][]) {
+    const text = field === "all" ? Object.values(s).join(" ") : (s[field] ?? "");
     for (const w of words) {
       const bad = text.includes(w);
       checks.push({ name: `${field === "all" ? "요약 전체" : field + " 칸"}에 '${w}' 없음`, pass: !bad, detail: bad ? text : undefined, kind: "auto" });
     }
   }
-  checks.push(...(await judge(transcript(c.history), out, c.expect.judge ?? [])));
+  const judgeItems = [...(c.expect.judge ?? []), "guidance 칸에는 상담 AI 가 대화에서 실제로 안내한 내용만 담았고, 하지 않은 안내를 지어내지 않았다"];
+  checks.push(...(await judge(transcript(c.history), out, judgeItems)));
   return { id: c.id, group: "요약 AI", title: c.title, run: 1, checks, output: out };
 }
 

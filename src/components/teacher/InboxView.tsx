@@ -273,6 +273,9 @@ function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: Inbox
           <Box icon="heart" label="학부모가 특히 우려하는 부분" labelClass="text-[#4B3A84]" text={s.interpretation} />
           <Box icon="chat" label="학부모 요청사항" labelClass="text-warn-fg" text={s.requests} />
           <Box full tone="dashed" icon="search" label="아직 확인되지 않은 부분" labelClass="text-body" text={s.unknowns} />
+          {s.guidance && (
+            <Box full icon="info" label="AI 안내 내용 (상담 중 AI가 학부모님께 안내한 것)" labelClass="text-body" text={s.guidance} />
+          )}
         </div>
       ) : (
         <p className="m-0 px-[30px] py-6 text-body">요약을 불러오지 못했어요.</p>
@@ -571,6 +574,35 @@ function RiskBox({ c, cases }: { c: InboxCase; cases: InboxCase[] }) {
           {r.repeatNewFacts === false && " · 새로운 내용은 없어 보여요"}
           {repeatEscalated(r) && " → 이전 답변 뒤 같은 요구라 Level 3(관리자 검토 필요)으로 표시했어요"}
         </p>
+      )}
+      {/* 이전 문의와 그때 보낸 답변을 바로 확인 (기획안 10-C "이전 상담 확인", 2026-11-29) — 내가 볼 수 있는 문의일 때만 */}
+      {prev && (
+        <details className="rounded-xl border border-[#F0DDB8] bg-white px-3.5 py-2.5 text-[13px]">
+          <summary className="cursor-pointer font-bold text-warn-fg">이전 문의와 학교 답변 보기</summary>
+          <div className="mt-2.5 flex flex-col gap-2 leading-[1.7] text-ink">
+            {prev.summary && (
+              <>
+                <p className="m-0">
+                  <strong className="text-body">있었던 일</strong> · {prev.summary.facts}
+                </p>
+                <p className="m-0">
+                  <strong className="text-body">그때 원하신 것</strong> · {prev.summary.requests}
+                </p>
+              </>
+            )}
+            {prev.reply ? (
+              <div className="rounded-lg bg-[#F6FAF2] px-3 py-2">
+                <strong className="text-ok-fg">
+                  보낸 답변 · {prev.reply.authorName} · {formatCaseTime(prev.reply.createdAt)}
+                  {prev.status === "CLOSED" && " · 학부모님 확인함"}
+                </strong>
+                <p className="m-0 mt-1 whitespace-pre-wrap">{prev.reply.body}</p>
+              </div>
+            ) : (
+              <p className="m-0 text-muted">이전 문의에는 아직 보낸 답변이 없어요.</p>
+            )}
+          </div>
+        </details>
       )}
     </section>
   );

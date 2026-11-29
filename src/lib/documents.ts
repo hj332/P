@@ -122,15 +122,22 @@ export type SourceRef = { documentId: string; title: string; source: string; isS
 // 상담 AI 가 답변 끝에 붙이는 근거 표시: [[근거:1,2]] → 몇 번째 자료를 썼는지 (1부터)
 const SOURCE_MARKER = /\[\[\s*근거\s*[:：]\s*([\d,\s]+)\]\]/g;
 
+// AI 가 지침의 자료 이름표 "[자료 1] 제목" 을 그대로 따라 쓰는 경우가 있다 (2026-11-29 parent3 화면) → 근거 표시로 보고 화면에서는 뺀다
+const DOC_LABEL_LINE = /^[ \t]*\[\s*자료\s*(\d+)\s*\][^\n]*\n?/gm;
+const DOC_LABEL_INLINE = /\s*\[\s*자료\s*(\d+)\s*\]/g;
+
 export function extractSourceMarker(content: string): { text: string; indices: number[] } {
   const indices = new Set<number>();
-  for (const m of content.matchAll(SOURCE_MARKER)) {
-    for (const n of m[1].split(",")) {
-      const i = Number(n.trim());
-      if (Number.isInteger(i) && i >= 1) indices.add(i);
-    }
-  }
-  return { text: content.replace(SOURCE_MARKER, "").trimEnd(), indices: [...indices].sort((a, b) => a - b) };
+  const add = (n: string) => {
+    const i = Number(n.trim());
+    if (Number.isInteger(i) && i >= 1) indices.add(i);
+  };
+  for (const m of content.matchAll(SOURCE_MARKER)) for (const n of m[1].split(",")) add(n);
+  for (const m of content.matchAll(DOC_LABEL_LINE)) add(m[1]);
+  let text = content.replace(SOURCE_MARKER, "").replace(DOC_LABEL_LINE, "");
+  for (const m of text.matchAll(DOC_LABEL_INLINE)) add(m[1]);
+  text = text.replace(DOC_LABEL_INLINE, "");
+  return { text: text.replace(/\n{3,}/g, "\n\n").trimEnd(), indices: [...indices].sort((a, b) => a - b) };
 }
 
 // 답변이 근거로 쓴 자료 고르기: [[근거:n]] 표시가 우선, 표시가 없으면 답변에 자료 제목이 그대로 나온 자료.

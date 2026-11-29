@@ -1,9 +1,9 @@
 -- =====================================================================
 -- 온담 AI — 시연 전 테스트 데이터 초기화
 --
--- 테스트 계정(parent1/2, teacher1/2, admin1/2 @example.com)이 만든
+-- 테스트 계정(parent1~3, teacher1~3, admin1~3 @example.com)이 만든
 -- 상담·메시지·Case·배정(관리자 이관 포함)·선생님 답변·동의 기록·열람 기록을 모두 지운다.
--- 계정, 학교, 학급, 학생, 담임 배정(seed_test.sql·seed_admin.sql 내용)은 그대로 둔다.
+-- 계정, 학교, 학급, 학생, 담임 배정(seed_test.sql·seed_admin.sql·seed_grade1.sql 내용)은 그대로 둔다.
 --
 -- ⚠ 지운 데이터는 되돌릴 수 없다. 테스트 계정 외의 데이터는 건드리지 않는다.
 -- 사용법: Supabase 대시보드 → SQL Editor 에 전체를 붙여넣고 [Run].
@@ -16,13 +16,13 @@ truncate _demo_reset;
 do $$
 declare
   v_parents uuid[] := array(
-    select id from auth.users where email in ('parent1@example.com', 'parent2@example.com')
+    select id from auth.users where email in ('parent1@example.com', 'parent2@example.com', 'parent3@example.com')
   );
   v_teachers uuid[] := array(
-    select id from auth.users where email in ('teacher1@example.com', 'teacher2@example.com')
+    select id from auth.users where email in ('teacher1@example.com', 'teacher2@example.com', 'teacher3@example.com')
   );
   v_admins uuid[] := array(
-    select id from auth.users where email in ('admin1@example.com', 'admin2@example.com')
+    select id from auth.users where email in ('admin1@example.com', 'admin2@example.com', 'admin3@example.com')
   );
   v_convs uuid[];
   v_cases uuid[];

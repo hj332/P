@@ -8,9 +8,13 @@ export type Summary = {
   interpretation: string; // 학부모님이 느끼신 점 — 감정·해석
   unknowns: string;       // 아직 확인되지 않은 부분
   requests: string;       // 학부모님이 원하는 것
+  // AI 안내 내용 (기획안 4장 교사 카드, 2026-11-29): 상담 중 AI 가 학부모님께 안내한 것 — 판단하지 않았다는 점, 안내한 규정·법률 정보 등.
+  // 요약 AI 가 만들고, 학부모는 읽기만 한다(고칠 수 없음). 예전 요약에는 없을 수 있다.
+  guidance?: string;
 };
 
-export type SummaryKey = keyof Summary;
+// 학부모가 고칠 수 있는 칸 (guidance 는 빼고)
+export type SummaryKey = Exclude<keyof Summary, "guidance">;
 
 export const SUMMARY_ROWS: { key: SummaryKey; label: string; tag?: "사실" | "해석" | "요구" }[] = [
   { key: "topic", label: "상담 주제" },
@@ -35,6 +39,7 @@ export function parseSummary(input: unknown): Summary | null {
     out[k] = v.trim().slice(0, max);
   }
   if (!out.topic) return null;
+  if (typeof o.guidance === "string" && o.guidance.trim()) out.guidance = o.guidance.trim().slice(0, SUMMARY_MAX.other);
   return out;
 }
 
@@ -53,7 +58,13 @@ export function splitSummaryMarker(content: string): { text: string; suggestSumm
 // AI 가 지침을 어기고 마크다운(**굵게**, # 제목)을 쓰면 기호만 지워서 보여 준다.
 export function withSummaryFlag<T extends { content: string }>(row: T): T & { suggestSummary: boolean } {
   const { text, suggestSummary } = splitSummaryMarker(row.content);
-  const plain = text.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
+  const plain = text
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    // 자료 이름표 "[자료 1] 제목" 이 남은 예전 답변도 화면에서는 숨긴다 (저장할 때는 documents.ts extractSourceMarker 가 뗀다)
+    .replace(/^[ \t]*\[\s*자료\s*\d+\s*\][^\n]*\n?/gm, "")
+    .replace(/\s*\[\s*자료\s*\d+\s*\]/g, "")
+    .trimEnd();
   return { ...row, content: plain, suggestSummary };
 }
 

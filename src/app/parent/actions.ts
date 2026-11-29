@@ -12,11 +12,11 @@ import { citedDocs, extractSourceMarker, legalNeeds, type SourceRef } from "@/li
 function formatMonthDay(iso: string) {
   return new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric" }).format(new Date(iso));
 }
-import { buildCounselorPrompt } from "@/lib/ai/counselor-prompt";
+import { buildCounselorPrompt, ensureFalseReportNotice } from "@/lib/ai/counselor-prompt";
 import { generateCounselorReply, geminiFailMessage, type ChatTurn } from "@/lib/ai/gemini";
 import { summarizeConversation } from "@/lib/ai/summarize";
 import { needsEmergencyNotice, EMERGENCY_NOTICE } from "@/lib/ai/safety";
-import { isOpen, parseSummary, splitSummaryMarker, withSummaryFlag } from "@/lib/summary";
+import { isOpen, parseSummary, splitSummaryMarker, withSummaryFlag, type Summary } from "@/lib/summary";
 
 // 모든 함수는 "로그인한 학부모 권한(RLS)"으로 동작한다.
 // 관리자 키는 AI 답변(role = 'assistant') 저장과, 전달 직후 분류(classifyCase)에서만 쓴다.
@@ -175,6 +175,11 @@ async function replyAndSave(
   // 답변 끝의 [[근거:1,2]] 를 떼고, 실제로 쓴 자료만 근거로 저장한다 (화면의 근거 카드)
   // (표시가 없으면 답변에 제목이 그대로 나온 자료를 근거로 본다 — citedDocs)
   const marked = extractSourceMarker(reply ?? "");
+  // 선생님 신고·고소 이야기면 무고 안내를 빠뜨리지 않는다 (같은 대화에서 한 번)
+  marked.text = ensureFalseReportNotice(marked.text, {
+    needed: !!reply && legalNeeds(latestParentText).includes("FALSE_REPORT"),
+    alreadyGiven: history.some((m) => m.role === "assistant" && /무고/.test(m.content)),
+  });
   const cited = citedDocs(marked.text, marked.indices, docs);
   if (reply) for (const r of required) if (!cited.some((c) => c.documentId === r.documentId)) cited.push(r);
   const sources: SourceRef[] = cited.map((d) => ({
@@ -287,10 +292,11 @@ export async function createSummary(conversationId: string): Promise<ActionResul
 // ---------- 요약 수정 저장 ----------
 export async function saveSummaryDraft(conversationId: string, input: unknown): Promise<ActionResult> {
   const { supabase } = await requireRole(["PARENT"]);
-  const summary = parseSummary(input);
-  if (!summary) return { ok: false, error: "상담 주제는 비워 둘 수 없어요." };
+  const parsed = parseSummary(input);
+  if (!parsed) return { ok: false, error: "상담 주제는 비워 둘 수 없어요." };
   const conv = await loadOpenConversation(supabase, conversationId);
   if (!conv) return { ok: false, error: "이 상담은 이미 끝났어요." };
+  const summary = await keepGuidance(supabase, conv.id, parsed);
 
   const { error } = await supabase
     .from("conversations")
@@ -303,8 +309,9 @@ export async function saveSummaryDraft(conversationId: string, input: unknown): 
 // 학부모가 확인(필요하면 수정)한 요약만 Case 로 만들어 담임에게 보낸다. 대화 원문은 보내지 않는다.
 export async function sendToSchool(conversationId: string, input: unknown): Promise<ActionResult> {
   const { supabase } = await requireRole(["PARENT"]);
-  const summary = parseSummary(input);
-  if (!summary) return { ok: false, error: "상담 주제는 비워 둘 수 없어요." };
+  const parsed = parseSummary(input);
+  if (!parsed) return { ok: false, error: "상담 주제는 비워 둘 수 없어요." };
+  const summary = await keepGuidance(supabase, conversationId, parsed);
 
   const { data: caseId, error } = await supabase.rpc("consent_and_create_case", {
     p_conversation_id: conversationId,
@@ -324,6 +331,15 @@ export async function sendToSchool(conversationId: string, input: unknown): Prom
     return { ok: false, error: "학교에 전달하지 못했어요. 잠시 후 다시 시도해 주세요." };
   }
   return { ok: true };
+}
+
+// "AI 안내 내용"(guidance)은 AI 가 만든 기록이라 학부모 화면에서 고치지 않는다 → 화면이 보낸 값 대신 저장된 초안의 값을 쓴다.
+async function keepGuidance(supabase: Supa, conversationId: string, summary: Summary): Promise<Summary> {
+  const { data } = await supabase.from("conversations").select("summary_draft").eq("id", conversationId).maybeSingle();
+  const guidance = parseSummary(data?.summary_draft)?.guidance;
+  const { guidance: _fromClient, ...rest } = summary;
+  void _fromClient;
+  return guidance ? { ...rest, guidance } : rest;
 }
 
 // ---------- [상담만 종료] ----------
