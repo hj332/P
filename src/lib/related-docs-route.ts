@@ -36,8 +36,11 @@ export async function handleRelatedDocs(caseId: string) {
     if (query && risk) await createAdminClient().from("risk_assessments").update({ doc_query: query }).eq("case_id", caseId);
   }
   const found = await searchDocuments(supabase, query ?? `${summary.topic}\n${summary.facts}\n${summary.requests}`, classId, 3);
+  // 같은 문서의 조각이 여러 개 골라지면 가장 비슷한 조각 하나만 (2026-11-29 teacher2 화면에서 같은 자료가 두 번 보였음)
+  const seen = new Set<string>();
+  const perDoc = found.filter((d) => !seen.has(d.documentId) && !!seen.add(d.documentId));
   return NextResponse.json({
-    docs: found.map((d) => ({
+    docs: perDoc.map((d) => ({
       documentId: d.documentId,
       title: d.title,
       source: d.source,
