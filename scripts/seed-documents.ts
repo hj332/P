@@ -9,7 +9,8 @@ import { createAdminClient } from "../src/lib/supabase/admin";
 import { embedTexts, toPgVector } from "../src/lib/ai/embed";
 import { chunkDocument, type DocScope } from "../src/lib/documents";
 
-type SampleDoc = { key: string; scope: DocScope; grade?: number; classNo?: number; title: string; source: string; body: string };
+// oldTitles: 제목을 바꾼 시연용 자료의 예전 제목 — 예전 제목으로 등록돼 있으면 새 제목으로 고쳐 같은 문서로 이어 쓴다.
+type SampleDoc = { key: string; scope: DocScope; grade?: number; classNo?: number; title: string; source: string; body: string; oldTitles?: string[] };
 
 async function main() {
   const set = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "sample-documents.json"), "utf8")) as { documents: SampleDoc[] };
@@ -29,8 +30,15 @@ async function main() {
   let added = 0;
   let updated = 0;
   for (const d of set.documents) {
-    const prev = have.get(d.title);
+    const renamedFrom = have.has(d.title) ? undefined : d.oldTitles?.find((t) => have.get(t)?.is_sample);
+    const prev = have.get(d.title) ?? (renamedFrom ? have.get(renamedFrom) : undefined);
     if (prev) {
+      if (renamedFrom) {
+        const { error: tErr } = await db.from("documents").update({ title: d.title }).eq("id", prev.id);
+        if (tErr) throw new Error(`제목 변경 실패 (${renamedFrom}): ${tErr.message}`);
+        console.log(`✎ 제목 변경: ${renamedFrom} → ${d.title}`);
+        prev.body = ""; // 조각 앞의 "[제목]" 도 바뀌어야 하므로 아래에서 조각을 새로 만든다
+      }
       // 시연용 가상 자료(is_sample)이고 내용이 바뀌었으면 본문·조각을 새로 만든다 (문서 id 는 그대로 — 예전 근거 카드 링크 유지).
       // 사람이 직접 등록한 자료(is_sample=false)는 건드리지 않는다.
       if (!prev.is_sample || prev.body === d.body) {
