@@ -34,7 +34,7 @@ export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" |
   const { data, error } = await supabase
     .from("cases")
     .select(
-      "id, status, created_at, escalated_at, shared_manager_at, shared_admin_at, final_summary, students(name, classes(grade, class_no)), case_replies(body, author_name, created_at), assignments(viewed_at), case_share_notes(author_name, target, note, created_at), risk_assessments!risk_assessments_case_id_fkey(level, llm_level, category, high_risk, rule_signals, reason, repeat_of, repeat_has_reply, repeat_new_facts)",
+      "id, status, created_at, escalated_at, shared_manager_at, shared_admin_at, final_summary, students(name, classes(grade, class_no)), case_replies(body, author_name, created_at), assignments(viewed_at), case_share_notes(author_name, target, note, created_at), risk_assessments!risk_assessments_case_id_fkey(*)",
     )
     .order(opts.orderBy ?? "created_at", { ascending: false });
   if (error) console.error("[cases]", error.message);

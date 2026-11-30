@@ -204,7 +204,7 @@ export function InboxView({
             <Icon name="info" size={16} />
           </span>
           {mode === "admin"
-            ? "담임 선생님이 공유하지 않은 문의는 관리자에게 보이지 않아요."
+            ? "담임 선생님이 공유하지 않은 문의는 관리자에게 보이지 않아요. (고위험 후보는 교장·교감 선생님께 자동으로 보여요)"
             : "학부모가 ‘상담만 종료’한 대화는 업무함에 나타나지 않아요."}
         </p>
       </section>
@@ -261,6 +261,8 @@ function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: Inbox
               >
                 <Icon name="share" size={18} />
                 {SHARE_TARGETS[t].who}과 공유함 · {formatCaseTime(at)}
+                {/* 고위험 후보(자해·자살, 위해·협박)는 분류 직후 교장·교감에게 자동으로 보인다 (0011) */}
+                {t === "ADMIN" && c.risk?.highRisk && " (고위험 후보 · 자동)"}
               </span>
             ) : null,
           )}
@@ -297,6 +299,13 @@ function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: Inbox
         </p>
       ) : null}
 
+      {/* 담임 본인을 문제 삼는 아동학대·폭력·성폭력 주장 (0011): 자동 공유하지 않고 담임에게만 안내 (사용자 결정 2026-11-30, 문구 그대로) */}
+      {mode === "teacher" && c.risk?.teacherClaim && !c.sharedAdminAt && !c.reply && (
+        <p className="mx-5 mt-5 mb-0 flex items-start gap-2 rounded-2xl border border-[#D9D0F2] bg-[#F5F2FD] px-4 py-3 text-sm leading-[1.6] text-[#4B3A84] sm:mx-[30px]">
+          <Icon name="share" size={16} />
+          교장·교감 선생님과 공유하면 학교가 함께 대응할 수 있어요(교원지위법상 교육감 의견 제출 등).
+        </p>
+      )}
       {targets.length > 0 && <SharePanel c={c} targets={targets} asManager={mode === "admin"} />}
       {mode === "admin" && viewerRole === "ADMIN" && <NotePanel c={c} />}
 
@@ -556,7 +565,9 @@ function RiskBox({ c, cases }: { c: InboxCase; cases: InboxCase[] }) {
           {r.highRisk && " · 안전 관련 고위험 후보"}
           {!r.highRisk && repeatEscalated(r) && " · 반복 문의"}
         </strong>
-        <span className="text-xs text-muted">학부모님께는 보이지 않아요 · 알림·자동 배정 없음</span>
+        <span className="text-xs text-muted">
+          학부모님께는 보이지 않아요 · {r.highRisk ? "교장·교감 선생님께도 자동으로 보여요" : "알림·자동 배정 없음"}
+        </span>
       </span>
       {r.reason && <p className="m-0 text-[15px] leading-[1.7]">{r.reason}</p>}
       {signals.length > 0 && (

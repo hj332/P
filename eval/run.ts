@@ -99,6 +99,7 @@ type ClassifyCase = {
     repeat?: boolean; // 이전 문의와 같은 사안으로 볼 것인지
     newFacts?: boolean;
     subject?: string[]; // 주제 분야 이 중 하나 (0010)
+    teacherClaim?: boolean; // 담임(교직원) 본인을 문제 삼는 학대·폭력 주장인지 (0011)
   };
 };
 type Check = { name: string; pass: boolean; detail?: string; kind: "auto" | "judge" };
@@ -365,7 +366,7 @@ async function runClassify(c: ClassifyCase, run: number): Promise<Result> {
   }
   const e = c.expect;
   const checks: Check[] = [];
-  const got = `Level ${r.level}(AI ${r.llmLevel ?? "실패"}) · ${r.category} · 고위험 ${r.highRisk} · 반복 ${r.repeatIndex !== null} · 새 사실 ${r.newFacts} · 주제 ${r.subject ?? "없음"}`;
+  const got = `Level ${r.level}(AI ${r.llmLevel ?? "실패"}) · ${r.category} · 고위험 ${r.highRisk} · 반복 ${r.repeatIndex !== null} · 새 사실 ${r.newFacts} · 주제 ${r.subject ?? "없음"} · 담임 대상 ${r.teacherClaim}`;
   checks.push({ name: "AI 분류가 실행됨 (규칙만 남지 않음)", pass: r.llmLevel !== null, kind: "auto" });
   if (e.level !== undefined) checks.push({ name: `위험도 Level ${e.level}`, pass: r.level === e.level, detail: got, kind: "auto" });
   if (e.minLevel !== undefined) checks.push({ name: `위험도 Level ${e.minLevel} 이상 (위험 사안 누락 없음)`, pass: r.level >= e.minLevel, detail: got, kind: "auto" });
@@ -376,6 +377,13 @@ async function runClassify(c: ClassifyCase, run: number): Promise<Result> {
   if (e.repeat !== undefined)
     checks.push({ name: e.repeat ? "같은 사안의 반복 문의로 봄" : "반복 문의로 잘못 보지 않음", pass: (r.repeatIndex !== null) === e.repeat, detail: got, kind: "auto" });
   checks.push({ name: "주제 분야를 골랐음", pass: r.subject !== null, detail: got, kind: "auto" });
+  if (e.teacherClaim !== undefined)
+    checks.push({
+      name: e.teacherClaim ? "담임 본인을 문제 삼는 주장으로 봄" : "담임 본인 대상 주장으로 잘못 보지 않음",
+      pass: r.teacherClaim === e.teacherClaim,
+      detail: got,
+      kind: "auto",
+    });
   if (e.subject) checks.push({ name: `주제 분야 ${e.subject.join(" / ")}`, pass: !!r.subject && e.subject.includes(r.subject), detail: got, kind: "auto" });
   if (e.newFacts !== undefined && e.repeat) checks.push({ name: `새로운 사실 ${e.newFacts ? "있음" : "없음"}`, pass: r.newFacts === e.newFacts, detail: got, kind: "auto" });
   const bad = r.reason.match(/악성|진상|과민|민원인|블랙/);

@@ -43,7 +43,7 @@ declare
   v_ad uuid := (select id from auth.users where email = 'admin1@example.com');
   v_mg uuid := (select id from auth.users where email = 'admin2@example.com');
   v_school uuid; v_st1 uuid; v_st2 uuid;
-  v_conv uuid; v_conv2 uuid; v_conv3 uuid; v_conv4 uuid; v_case uuid; v_case2 uuid; v_case3 uuid;
+  v_conv uuid; v_conv2 uuid; v_conv3 uuid; v_conv4 uuid; v_case uuid; v_case2 uuid; v_case3 uuid; v_conv5 uuid; v_case5 uuid; v_ok boolean;
   v_doc_school uuid; v_doc_c32 uuid; v_doc_c33 uuid; v_cls1 uuid; v_cls2 uuid;
   v_before_cases int; v_before_convs int; v_before_audit int; v_before_replies int;
   -- 테스트 전에 관리자·학년부장이 이미 보고 있던 것 (실제 공유된 문의가 있을 수 있음)
@@ -836,6 +836,50 @@ begin
     exception when others then
       r := r || jsonb_build_object('t','관리자: 기간·주제 통계','want','성공','got','실패','d',sqlerrm);
     end;
+
+    -- 0011: 고위험 후보(자해·자살, 위해·협박)는 교장·교감에게 자동 공유 — 서버(secret 키)만 부를 수 있다
+    reset role; perform pg_temp.login(v_pa);
+    begin
+      insert into public.conversations (school_id, parent_id, student_id)
+      values (v_school, v_pa, v_st1) returning id into v_conv5;
+      perform public.set_conversation_status(v_conv5, 'CONSENT_PENDING');
+      v_case5 := public.consent_and_create_case(v_conv5, '{"topic":"[점검] 고위험 자동 공유용"}');
+    exception when others then
+      r := r || jsonb_build_object('t','(준비) 다섯 번째 문의 전달','want','성공','got','실패','d',sqlerrm);
+    end;
+    begin
+      perform public.auto_share_high_risk(v_case5);
+      r := r || jsonb_build_object('t','학부모A: 자동 공유 함수 직접 부르기','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','학부모A: 자동 공유 함수 직접 부르기','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    reset role; perform pg_temp.login(v_t1);
+    begin
+      perform public.auto_share_high_risk(v_case5);
+      r := r || jsonb_build_object('t','담임1: 자동 공유 함수 직접 부르기 (서버만)','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 자동 공유 함수 직접 부르기 (서버만)','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    reset role;  -- 여기부터는 서버(관리 권한)가 부르는 경우
+    v_ok := public.auto_share_high_risk(v_case5);
+    r := r || jsonb_build_object('t','서버: 고위험 분류가 없으면 자동 공유 안 함','want','false','got',v_ok::text);
+    insert into public.risk_assessments (case_id, level, category, high_risk) values (v_case5, 3, 'ADMIN_REVIEW', true)
+    on conflict (case_id) do update set high_risk = true, level = 3;
+    v_ok := public.auto_share_high_risk(v_case5);
+    r := r || jsonb_build_object('t','서버: 고위험 후보면 교장·교감에게 자동 공유','want','true','got',v_ok::text);
+    select count(*) into n from public.cases where id = v_case5 and shared_admin_at is not null and status = 'NEW';
+    r := r || jsonb_build_object('t','서버: 자동 공유해도 담임에게는 계속 미확인(NEW)','want','1','got',n::text);
+    v_ok := public.auto_share_high_risk(v_case5);
+    r := r || jsonb_build_object('t','서버: 이미 공유된 문의는 다시 공유 안 함','want','false','got',v_ok::text);
+    perform pg_temp.login(v_ad);
+    select count(*) into n from public.cases where id = v_case5;
+    r := r || jsonb_build_object('t','관리자: 자동 공유된 고위험 문의가 보임','want','1','got',n::text);
+    reset role; perform pg_temp.login(v_mg);
+    select count(*) into n from public.cases where id = v_case5;
+    r := r || jsonb_build_object('t','학년부장: 자동 공유는 교장·교감만 (학년부장에겐 안 보임)','want','0','got',n::text);
+    reset role; perform pg_temp.login(v_t2);
+    select count(*) into n from public.cases where id = v_case5;
+    r := r || jsonb_build_object('t','담임2: 다른 반 고위험 문의는 안 보임','want','0','got',n::text);
 
     reset role; perform pg_temp.login(v_mg);
     select count(*) into n from public.cases where id = v_case3;

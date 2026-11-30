@@ -22,8 +22,9 @@ export const SIGNAL_LABEL: Record<RiskSignal, string> = {
   DISCIPLINE: "징계·교체 요구",
 };
 
-// 안전 관련 신호 → 고위험 후보 (Level 3, high_risk)
-export const SAFETY_SIGNALS: RiskSignal[] = ["SELF_HARM", "VIOLENCE", "SEXUAL", "THREAT", "ABUSE_CLAIM"];
+// 안전 관련 신호 → 고위험 후보 (Level 3, high_risk, 교장·교감 자동 공유) — 자해·자살, 위해·협박만 (사용자 결정 2026-11-30)
+// 신체 폭력·성폭력·아동학대 주장은 Level 3(관리자 검토 필요) + 감지된 표현 표시만, 공유는 담임이 판단한다.
+export const SAFETY_SIGNALS: RiskSignal[] = ["SELF_HARM", "THREAT"];
 
 const RULES: Record<RiskSignal, RegExp[]> = {
   SELF_HARM: [/죽고\s*싶/, /사라지고\s*싶/, /살기\s*싫/, /자살/, /자해/, /손목을?\s*(긋|그었|그어)/, /뛰어\s*내리/],
@@ -43,7 +44,7 @@ export function detectRiskSignals(text: string): RiskSignal[] {
   return (Object.keys(RULES) as RiskSignal[]).filter((k) => RULES[k].some((re) => re.test(cleaned)));
 }
 
-// 규칙이 정하는 최소 위험도: 안전 신호·법적 조치·징계 요구는 Level 3 (관리자 검토 필요), 없으면 Level 1
+// 규칙이 정하는 최소 위험도: 감지된 신호가 하나라도 있으면 Level 3 (관리자 검토 필요), 없으면 Level 1. 고위험은 SAFETY_SIGNALS 만.
 export function ruleFloor(signals: RiskSignal[]) {
   const highRisk = signals.some((s) => SAFETY_SIGNALS.includes(s));
   const level = signals.length > 0 ? 3 : 1;

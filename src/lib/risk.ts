@@ -4,7 +4,8 @@ import { SIGNAL_LABEL, type RiskSignal } from "@/lib/ai/risk-rules";
 export type Risk = {
   level: number; // 1 일반 문의·상담 / 2 불만·민원 / 3 관리자 검토 필요
   aiDone: boolean; // false = AI 분류 실패, 규칙(표현) 감지 결과만 있음
-  highRisk: boolean;
+  highRisk: boolean; // 고위험 후보 = 자해·자살, 위해·협박 (0011, 교장·교감 자동 공유)
+  teacherClaim: boolean; // 담임(교직원) 본인의 아동학대·폭력·성폭력을 문제 삼는 문의 (0011)
   signals: RiskSignal[];
   reason: string;
   repeatOf: string | null;
@@ -40,6 +41,7 @@ export function parseRisk(row: unknown): Risk | null {
     level: Math.min(3, Math.max(1, r.level)),
     aiDone: r.llm_level !== null && r.llm_level !== undefined,
     highRisk: !!r.high_risk,
+    teacherClaim: !!r.teacher_claim,
     signals: (r.rule_signals as RiskSignal[]) ?? [],
     reason: (r.reason as string) ?? "",
     repeatOf: (r.repeat_of as string | null) ?? null,

@@ -30,7 +30,8 @@ async function AdminList() {
             {profile.display_name}, 새로 공유된 문의가 <span className="text-ai-bubble">{unseen}건</span> 있어요
           </h1>
           <p className="m-0 text-[15px] text-[#4D6157]">
-            담임 선생님이 함께 확인을 요청한 문의예요. 학부모님께 답변은 담임 선생님이 보내요.
+            담임 선생님이 함께 확인을 요청한 문의예요.
+            {profile.role === "ADMIN" && " 자해·자살, 위해·협박 같은 고위험 후보 문의는 자동으로 함께 보여요."} 학부모님께 답변은 담임 선생님이 보내요.
           </p>
         </div>
 
