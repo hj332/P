@@ -28,3 +28,17 @@ export async function requireRole(allowed: Role[]) {
 
   return { supabase, profile };
 }
+
+// 첫 화면처럼 로그인하지 않아도 볼 수 있는 화면에서 "지금 로그인한 사람"을 알아낸다. 없으면 null (이동하지 않음).
+export async function getViewer() {
+  await connection();
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return null;
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("id, role, display_name")
+    .eq("id", auth.user.id)
+    .maybeSingle();
+  return profile ? { ...profile, home: homePathFor(profile.role) } : null;
+}

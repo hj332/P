@@ -29,7 +29,7 @@ const ROLES: Record<RoleKey, { label: string; title: string; desc: string; place
   admin: {
     label: "관리자",
     title: "관리자 대시보드로 이동해요",
-    desc: "관리자 이관·고위험 사안과 학교 전체 익명 통계를 확인해요.",
+    desc: "공유받은 민원·중대 사안과 학교 전체 익명 통계를 확인해요.",
     placeholder: "관리자 이메일을 입력해 주세요",
     button: "관리자로 로그인",
   },

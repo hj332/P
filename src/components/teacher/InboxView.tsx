@@ -4,25 +4,27 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Icon, type IconName } from "@/components/brand/icons";
 import type { InboxCase } from "@/app/teacher/data";
-import { addCaseNote, escalateCase, generateReplyDraft, sendReply } from "@/app/teacher/actions";
+import { addCaseNote, escalateCase, generateReplyDraft, sendReply, transferCase } from "@/app/teacher/actions";
 import {
   BLANK_PATTERN,
   REPLY_MAX,
   SHARE_TARGETS,
   canReply,
+  canTransfer,
+  canWriteReply,
   caseStatusOf,
   formatCaseTime,
   shareableTargets,
   NOTE_TO,
   type ShareTarget,
 } from "@/lib/cases";
-import { LEVEL_LABEL, levelChip, repeatEscalated, signalLabels, type Risk } from "@/lib/risk";
+import { LEVEL_LABEL, legalLabels, levelChip, repeatEscalated, signalLabels, specialLabels, type Risk } from "@/lib/risk";
 
 type Mode = "teacher" | "admin";
 type Filter = "all" | "new" | "waiting" | "done";
 
 // 필터 이름과 기준 (교사: 미확인 → 답변 대기 → 답변 완료 / 공유받은 사람: 확인 전 → 확인 중 → 답변 완료)
-// 공유받은 사람(교장·교감, 학년부장)의 "확인 전/확인 중"은 Case 상태가 아니라 내가 열었는지(myViewedAt)로 정한다.
+// 공유받은 사람(교장·교감, 민원대응팀)의 "확인 전/확인 중"은 Case 상태가 아니라 내가 열었는지(myViewedAt)로 정한다.
 // (둘 다에게 공유됐을 때 한 사람이 열었다고 다른 사람 화면까지 "확인 중"이 되지 않게)
 const FILTERS: Record<Mode, { key: Filter; label: string; match: (c: InboxCase) => boolean }[]> = {
   teacher: [
@@ -55,7 +57,7 @@ export function InboxView({
 }: {
   cases: InboxCase[];
   mode?: Mode;
-  // 보는 사람의 역할 (학년부장이면 교장·교감에게 공유 버튼이 생긴다)
+  // 보는 사람의 역할 (MANAGER = 민원대응팀이면 교장·교감에게 공유 버튼, 이관받은 문의의 답변 작성이 생긴다)
   viewerRole?: string;
   // 목록이 비었을 때 문구 (지난 문의함 등)
   empty?: { title: string; body: string };
@@ -118,7 +120,9 @@ export function InboxView({
         <p className="m-0 text-[15px] text-body">
           {empty?.body ??
             (mode === "admin"
-              ? "담임 선생님이 [관리자와 공유]를 누른 문의만 이곳에 나타나요."
+              ? viewerRole === "MANAGER"
+                ? "민원(Level 2)·관리자 총괄 필요(Level 3)로 분류된 문의와 담임 선생님이 공유·이관한 문의가 이곳에 나타나요."
+                : "관리자 총괄 필요(Level 3)로 분류된 문의와 담임 선생님·민원대응팀이 공유한 문의가 이곳에 나타나요."
               : "학부모님이 요약을 확인하고 전달에 동의하면 이곳에 나타나요.")}
         </p>
       </div>
@@ -204,7 +208,9 @@ export function InboxView({
             <Icon name="info" size={16} />
           </span>
           {mode === "admin"
-            ? "담임 선생님이 공유하지 않은 문의는 관리자에게 보이지 않아요. (고위험 후보는 교장·교감 선생님께 자동으로 보여요)"
+            ? viewerRole === "MANAGER"
+              ? "문의는 먼저 담임 선생님께 가요. 민원·관리자 총괄 필요 문의는 민원대응팀에도 자동으로 보이고, 이관받은 문의는 민원대응팀이 답변해요."
+              : "공유받지 않은 문의는 교장·교감 선생님께 보이지 않아요. (관리자 총괄 필요(Level 3) 문의는 자동으로 보여요)"
             : "학부모가 ‘상담만 종료’한 대화는 업무함에 나타나지 않아요."}
         </p>
       </section>
@@ -261,10 +267,18 @@ function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: Inbox
               >
                 <Icon name="share" size={18} />
                 {SHARE_TARGETS[t].who}과 공유함 · {formatCaseTime(at)}
-                {/* 고위험 후보(자해·자살, 위해·협박)는 분류 직후 교장·교감에게 자동으로 보인다 (0011) */}
-                {t === "ADMIN" && c.risk?.highRisk && " (고위험 후보 · 자동)"}
+                {/* Level 3 은 분류 직후 교장·교감에게도 자동으로 보인다 (0013) */}
+                {t === "ADMIN" && (c.risk?.level ?? 1) >= 3 && " (Level 3 · 자동)"}
+                {/* Level 2·3 은 분류 직후 민원대응팀에 자동으로 보인다 (0012) */}
+                {t === "MANAGER" && !c.transferredAt && (c.risk?.level ?? 1) >= 2 && " (Level 2·3 · 자동)"}
               </span>
             ) : null,
+          )}
+          {c.transferredAt && (
+            <span className="inline-flex items-center gap-2 rounded-xl bg-[#4B3A84] px-3.5 py-2 text-sm font-bold text-white">
+              <Icon name="send" size={18} />
+              민원대응팀으로 이관함 · {formatCaseTime(c.transferredAt)}
+            </span>
           )}
         </div>
       </div>
@@ -290,8 +304,23 @@ function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: Inbox
 
       {c.reply ? (
         <SentReply c={c} />
-      ) : mode === "teacher" && canReply(c.status) ? (
-        <ReplyComposer c={c} />
+      ) : canWriteReply(c, mode === "teacher" ? "TEACHER" : viewerRole) ? (
+        <>
+          {mode === "admin" && (
+            <p className="m-0 mx-5 mb-3 flex items-center gap-2 rounded-2xl bg-[#F5F2FD] px-5 py-3 text-[15px] text-[#4B3A84] sm:mx-[30px]">
+              <Icon name="send" size={18} />
+              담임 선생님이 민원대응팀으로 이관한 문의예요. 답변은 민원대응팀이 학부모님께 보내요.
+            </p>
+          )}
+          <ReplyComposer c={c} />
+        </>
+      ) : c.transferredAt && canReply(c.status) ? (
+        <p className="m-0 mx-5 mb-6 flex items-center gap-2 rounded-2xl bg-bg-soft px-5 py-4 text-[15px] text-body sm:mx-[30px]">
+          <Icon name="clock" size={18} />
+          {mode === "teacher"
+            ? "민원대응팀으로 이관했어요. 답변은 민원대응팀이 학부모님께 보내요."
+            : "민원대응팀이 답변을 준비하고 있어요."}
+        </p>
       ) : mode === "admin" ? (
         <p className="m-0 mx-5 mb-6 flex items-center gap-2 rounded-2xl bg-bg-soft px-5 py-4 text-[15px] text-body sm:mx-[30px]">
           <Icon name="clock" size={18} />
@@ -299,14 +328,17 @@ function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: Inbox
         </p>
       ) : null}
 
-      {/* 담임 본인을 문제 삼는 아동학대·폭력·성폭력 주장 (0011): 자동 공유하지 않고 담임에게만 안내 (사용자 결정 2026-11-30, 문구 그대로) */}
-      {mode === "teacher" && c.risk?.teacherClaim && !c.sharedAdminAt && !c.reply && (
+      {/* 담임 본인을 문제 삼는 아동학대·폭력·성폭력 주장 (0011). 0013 부터 Level 3 이라 교장·교감에게 자동 공유됨 (예외 없음, 사용자 결정 2026-12-02) */}
+      {mode === "teacher" && c.risk?.teacherClaim && !c.reply && (
         <p className="mx-5 mt-5 mb-0 flex items-start gap-2 rounded-2xl border border-[#D9D0F2] bg-[#F5F2FD] px-4 py-3 text-sm leading-[1.6] text-[#4B3A84] sm:mx-[30px]">
           <Icon name="share" size={16} />
-          교장·교감 선생님과 공유하면 학교가 함께 대응할 수 있어요(교원지위법상 교육감 의견 제출 등).
+          {c.sharedAdminAt
+            ? "담임 선생님 본인을 문제 삼는 주장이 담긴 문의예요. 교장·교감 선생님께도 자동으로 보여, 학교가 함께 대응할 수 있어요(교원지위법상 교육감 의견 제출 등)."
+            : "교장·교감 선생님과 공유하면 학교가 함께 대응할 수 있어요(교원지위법상 교육감 의견 제출 등)."}
         </p>
       )}
       {targets.length > 0 && <SharePanel c={c} targets={targets} asManager={mode === "admin"} />}
+      {mode === "teacher" && canTransfer(c, "TEACHER") && <TransferPanel c={c} />}
       {mode === "admin" && viewerRole === "ADMIN" && <NotePanel c={c} />}
 
       <div className="flex items-center gap-2 border-t border-[#EEF4EA] bg-[#FAFCF8] px-5 py-3.5 text-xs text-muted sm:px-[30px]">
@@ -512,7 +544,7 @@ function ReplyComposer({ c }: { c: InboxCase }) {
   );
 }
 
-// 목록 카드의 작은 표시: 위험도 · 고위험 후보 · 반복 문의
+// 목록 카드의 작은 표시: 위험도 · 특이민원 후보 · 반복 문의
 function RiskChips({ r }: { r: Risk }) {
   const lv = levelChip(r);
   return (
@@ -521,16 +553,16 @@ function RiskChips({ r }: { r: Risk }) {
         <Icon name="info" size={12} />
         {lv.text}
       </span>
-      {r.highRisk && (
-        <span className="inline-flex items-center gap-1 rounded-md bg-danger-bg px-2 py-0.5 text-xs font-bold text-danger-fg">
-          <Icon name="shieldCheck" size={12} />
-          고위험 후보
+      {specialLabels(r).length > 0 && (
+        <span className="inline-flex items-center gap-1 rounded-md bg-[#EFEAFB] px-2 py-0.5 text-xs font-bold text-[#4B3A84]">
+          <Icon name="info" size={12} />
+          특이민원 후보
         </span>
       )}
       {r.repeatOf && (
         <span className="inline-flex items-center gap-1 rounded-md bg-warn-bg px-2 py-0.5 text-xs font-bold text-warn-fg">
           <Icon name="clock" size={12} />
-          반복 문의{r.repeatHasReply ? " · 이전 답변 있음" : ""}
+          반복 문의{r.repeatCount >= 2 ? ` · ${r.repeatCount}번째` : ""}{r.repeatHasReply ? " · 이전 답변 있음" : ""}
         </span>
       )}
     </span>
@@ -550,26 +582,38 @@ function RiskBox({ c, cases }: { c: InboxCase; cases: InboxCase[] }) {
   }
   const prev = r.repeatOf ? cases.find((x) => x.id === r.repeatOf) : null;
   const signals = signalLabels(r);
+  const specials = specialLabels(r);
+  const legals = legalLabels(r);
+  const autoTo = [r.level >= 2 && "민원대응팀", r.level >= 3 && "교장·교감 선생님"].filter(Boolean).join("·");
   return (
     <section
       aria-label="AI 분류 (참고용)"
       className={
-        "mx-5 mt-5 flex flex-col gap-2 rounded-2xl px-5 py-4 sm:mx-[30px] " +
-        (r.highRisk ? "border border-[#F3C9C5] bg-danger-bg" : "border border-line bg-[#FAFCF8]")
+        "mx-5 mt-5 flex flex-col gap-2 rounded-2xl border border-line bg-[#FAFCF8] px-5 py-4 sm:mx-[30px]"
       }
     >
       <span className="flex flex-wrap items-center justify-between gap-2">
-        <strong className={"flex items-center gap-2 text-sm " + (r.highRisk ? "text-danger-fg" : "text-body")}>
-          <Icon name={r.highRisk ? "shieldCheck" : "info"} size={16} />
+        <strong className="flex items-center gap-2 text-sm text-body">
+          <Icon name="info" size={16} />
           AI 분류 · 참고용 — Level {r.level} · {LEVEL_LABEL[r.level]}
-          {r.highRisk && " · 안전 관련 고위험 후보"}
-          {!r.highRisk && repeatEscalated(r) && " · 반복 문의"}
+          {repeatEscalated(r) && " · 반복 문의"}
         </strong>
         <span className="text-xs text-muted">
-          학부모님께는 보이지 않아요 · {r.highRisk ? "교장·교감 선생님께도 자동으로 보여요" : "알림·자동 배정 없음"}
+          학부모님께는 보이지 않아요 · {autoTo ? `${autoTo}에도 자동으로 보여요` : "담임 선생님만 봐요"}
         </span>
       </span>
       {r.reason && <p className="m-0 text-[15px] leading-[1.7]">{r.reason}</p>}
+      {specials.length > 0 && (
+        <p className="m-0 rounded-xl bg-[#F5F2FD] px-3.5 py-2.5 text-[13px] leading-[1.6] text-[#4B3A84]">
+          <strong>특이민원 후보</strong> · {specials.join(", ")}
+          <span className="text-muted"> (교육부 「학교민원 처리 매뉴얼」 유형 · 해당 여부는 학교가 판단해요. 필요하면 민원대응팀으로 이관할 수 있어요)</span>
+        </p>
+      )}
+      {legals.length > 0 && (
+        <p className="m-0 text-[13px] text-body">
+          관리자 총괄 사유: {legals.join(", ")}
+        </p>
+      )}
       {signals.length > 0 && (
         <p className="m-0 text-[13px] text-body">
           감지된 표현: {signals.join(", ")} <span className="text-muted">(표현만으로 확정하지 않아요)</span>
@@ -583,7 +627,11 @@ function RiskBox({ c, cases }: { c: InboxCase; cases: InboxCase[] }) {
           {r.repeatHasReply ? " · 이전에 학교 답변을 보냈어요" : " · 이전 문의에는 아직 답변하지 않았어요"}
           {r.repeatNewFacts === true && " · 이번에는 새로운 내용이 있어요"}
           {r.repeatNewFacts === false && " · 새로운 내용은 없어 보여요"}
-          {repeatEscalated(r) && " → 이전 답변 뒤 같은 요구라 Level 3(관리자 검토 필요)으로 표시했어요"}
+          {` · 같은 사안 ${r.repeatCount}번째 전달`}
+          {repeatEscalated(r) &&
+            (r.repeatCount >= 3
+              ? " → 답변 뒤에도 같은 요구가 3회 이상이라 특이민원 후보로 표시했어요 (매뉴얼: 종결할 수 있는 민원)"
+              : " → 답변 뒤 같은 요구라 민원대응팀이 함께 확인해요")}
         </p>
       )}
       {/* 이전 문의와 그때 보낸 답변을 바로 확인 (기획안 10-C "이전 상담 확인", 2026-11-29) — 내가 볼 수 있는 문의일 때만 */}
@@ -688,7 +736,7 @@ function ShareNotes({ c }: { c: InboxCase }) {
   );
 }
 
-// [관리자와 공유] 담임: 학년부장·교장교감 중 선택 / 학년부장: 교장·교감에게. 메모는 선택.
+// [관리자와 공유] 담임: 민원대응팀·교장교감 중 선택 / 민원대응팀: 교장·교감에게. 메모는 선택.
 function SharePanel({ c, targets, asManager }: { c: InboxCase; targets: ShareTarget[]; asManager: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -765,7 +813,7 @@ function SharePanel({ c, targets, asManager }: { c: InboxCase; targets: ShareTar
               onChange={(e) => setNote(e.target.value)}
               maxLength={1000}
               rows={3}
-              placeholder={asManager ? "예) 비슷한 문의가 학년에 반복되고 있어 학교 차원의 확인이 필요해 보여요." : "예) 학부모님 요청이 강해 함께 봐 주시면 좋겠어요."}
+              placeholder={asManager ? "예) 같은 요구가 반복되고 있어 학교 차원의 답변이 필요해 보여요." : "예) 학부모님 요청이 강해 함께 봐 주시면 좋겠어요."}
               className="w-full resize-y rounded-xl border-[1.5px] border-[#D9CFF2] bg-white px-4 py-3 text-[15px] leading-[1.7] font-normal text-ink outline-[#8D78D6]"
             />
           </label>
@@ -780,7 +828,7 @@ function SharePanel({ c, targets, asManager }: { c: InboxCase; targets: ShareTar
           )}
           {confirming ? (
             <InlineConfirm
-              message={`이 문의를 ${who}과 공유할까요? ${who}도 이 요약과 답변${note.trim() ? ", 메모를" : "을"} 볼 수 있게 돼요. 학부모님께 답변은 계속 담임 선생님이 보내요.`}
+              message={`이 문의를 ${who}과 공유할까요? ${who}도 이 요약과 답변${note.trim() ? ", 메모를" : "을"} 볼 수 있게 돼요. 학부모님께 답변은 ${c.transferredAt ? "민원대응팀이" : "계속 담임 선생님이"} 보내요.`}
               confirmLabel="네, 공유할게요"
               onConfirm={share}
               onCancel={() => setConfirming(false)}
@@ -797,6 +845,105 @@ function SharePanel({ c, targets, asManager }: { c: InboxCase; targets: ShareTar
                 {sharing ? "공유하는 중…" : "공유하기"}
               </button>
               {!sharing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setError(null);
+                  }}
+                  className="inline-flex min-h-[50px] items-center px-3 text-[15px] text-muted underline underline-offset-4"
+                >
+                  취소
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// [민원대응팀으로 이관] 담임만, 답변 전 (0012 transfer_case). 이관하면 답변은 민원대응팀이 보내고 담임은 보기만 한다.
+// 교육부 「학교민원 처리 매뉴얼」: 특이민원은 교직원이 즉시 응대를 멈추고 기관 차원에서 대응.
+function TransferPanel({ c }: { c: InboxCase }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [moving, start] = useTransition();
+
+  function transfer() {
+    setConfirming(false);
+    setError(null);
+    start(async () => {
+      const res = await transferCase(c.id, note);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setOpen(false);
+      setNote("");
+      router.refresh();
+    });
+  }
+
+  return (
+    <section aria-label="민원대응팀으로 이관" className="flex flex-col gap-3 px-5 pb-[26px] sm:px-[30px]">
+      {!open ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="inline-flex min-h-[50px] items-center gap-2 rounded-xl border-[1.5px] border-[#CFC2EE] bg-white px-[22px] text-base font-bold text-[#4B3A84]"
+          >
+            <Icon name="send" size={18} />
+            민원대응팀으로 이관
+          </button>
+          <span className="text-[13px] text-muted">답변을 민원대응팀이 맡아요. 선생님은 계속 내용을 볼 수 있어요.</span>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4">
+          <span className="text-[15px] font-bold text-[#4B3A84]">민원대응팀으로 이관해요</span>
+          <label className="flex flex-col gap-1.5 text-sm font-bold text-body">
+            메모 (선택) · 민원대응팀께 남길 말
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={1000}
+              rows={3}
+              placeholder="예) 같은 요구로 세 번째 문의예요. 학교 차원에서 답변해 주세요."
+              className="w-full resize-y rounded-xl border-[1.5px] border-[#D9CFF2] bg-white px-4 py-3 text-[15px] leading-[1.7] font-normal text-ink outline-[#8D78D6]"
+            />
+          </label>
+          <p className="m-0 text-[13px] leading-[1.6] text-muted">
+            이관하면 학부모님께 보내는 답변은 민원대응팀이 써요. 학부모님 화면에는 민원대응팀의 답변으로 보여요.
+          </p>
+          {error && (
+            <p role="alert" className="m-0 rounded-xl bg-danger-bg px-4 py-3 text-sm font-medium text-danger-fg">
+              {error}
+            </p>
+          )}
+          {confirming ? (
+            <InlineConfirm
+              message="이 문의를 민원대응팀으로 이관할까요? 이관한 뒤에는 선생님이 답변을 보낼 수 없어요."
+              confirmLabel="네, 이관할게요"
+              onConfirm={transfer}
+              onCancel={() => setConfirming(false)}
+            />
+          ) : (
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirming(true)}
+                disabled={moving}
+                className="inline-flex min-h-[50px] items-center gap-2 rounded-xl bg-[#4B3A84] px-[22px] text-base font-bold text-white disabled:opacity-50"
+              >
+                <Icon name="send" size={18} />
+                {moving ? "이관하는 중…" : "이관하기"}
+              </button>
+              {!moving && (
                 <button
                   type="button"
                   onClick={() => {
@@ -851,7 +998,7 @@ function InlineConfirm({
   );
 }
 
-// [메모 남기기] 교장·교감 → 담임 / 학년부장. 학년부장 앞 메모는 학년부장에게도 이 문의를 공유한다.
+// [메모 남기기] 교장·교감 → 담임 / 민원대응팀. 민원대응팀 앞 메모는 민원대응팀에도 이 문의를 공유한다.
 function NotePanel({ c }: { c: InboxCase }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -925,7 +1072,7 @@ function NotePanel({ c }: { c: InboxCase }) {
           </label>
           <p className="m-0 text-[13px] leading-[1.6] text-muted">
             메모는 이 문의를 보는 선생님들만 볼 수 있고, 학부모님께는 보이지 않아요.
-            {target === "MANAGER" && !c.sharedManagerAt && " 아직 학년부장 선생님과 공유되지 않은 문의라, 메모와 함께 학년부장 선생님께도 공유돼요."}
+            {target === "MANAGER" && !c.sharedManagerAt && " 아직 민원대응팀과 공유되지 않은 문의라, 메모와 함께 민원대응팀에도 공유돼요."}
           </p>
           {error && (
             <p role="alert" className="m-0 rounded-xl bg-danger-bg px-4 py-3 text-sm font-medium text-danger-fg">

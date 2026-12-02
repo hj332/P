@@ -44,7 +44,7 @@ export const DEMO_POINTS = ["감정 공감부터", "상황 정리까지", "관�
 export const CHANGES: { img: string; alt: string; imgHeight: number; title: string; point: string }[] = [
   { img: "/brand/char-parent.png", alt: "휴대폰을 든 학부모 일러스트", imgHeight: 140, title: "학부모에게", point: "내가 확인한 내용만 전달" },
   { img: "/brand/char-teacher.png", alt: "태블릿을 든 교사 일러스트", imgHeight: 140, title: "교사에게", point: "정리된 요약으로 핵심 업무 집중" },
-  { img: "/brand/char-school.png", alt: "학교 건물 일러스트", imgHeight: 130, title: "학교에는", point: "고위험 사안 조기 파악·예방" },
+  { img: "/brand/char-school.png", alt: "학교 건물 일러스트", imgHeight: 130, title: "학교에는", point: "중대 민원 조기 파악·대응" },
 ];
 
 export const NAV = [

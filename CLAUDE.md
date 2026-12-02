@@ -257,7 +257,7 @@ v2 단계:
    - **PDF 자료 등록**: `unpdf@2.2.1`(서버, pdf.js 기반). `/teacher|admin/documents/extract`(→ `src/lib/pdf-extract-route.ts`, TEACHER·ADMIN, 10MB, PDF 만) 가 글자를 뽑아 본문 칸에 채움 → 선생님이 확인 후 [등록하기].
      스캔(그림) PDF·암호 PDF 는 안내 문구. HWP 는 여전히 붙여넣기. 쪽 번호 표시는 안 함. Edge 로 만든 한글 PDF 2쪽 추출 확인, 앱 route 로 영문 PDF 추출·txt 거절 확인.
 
-- ✅ 고위험 후보 기준 변경 + 교장·교감 자동 공유 (2026-11-30 사용자 결정) — `0011_high_risk_auto_share.sql` (여러 번 실행 가능)
+- ✅ (0013 에서 대체됨) 고위험 후보 기준 변경 + 교장·교감 자동 공유 (2026-11-30 사용자 결정) — `0011_high_risk_auto_share.sql` (여러 번 실행 가능)
    - **고위험 후보 = 자해·자살 위험, 위해·협박 예고 두 가지만** (`risk-rules.ts` SAFETY_SIGNALS, `classify.ts` 지침). 걸리면 Level 3 + 학교 전달 직후 **교장·교감(ADMIN)에게 자동으로 함께 보임**.
      `auto_share_high_risk(case)`: 서버(secret 키, service_role)만 실행, 분류가 정말 high_risk 인지 DB 가 다시 확인, 이미 공유됐으면 안 함, **문의 상태는 그대로**(담임에게 계속 "미확인"),
      audit_logs 에 actor 없이 `AUTO_SHARE_ADMIN_HIGH_RISK`(0011 에서 actor_id 를 비울 수 있게 함). 학년부장에게는 자동 공유 안 함. `classifyCase` 가 저장 직후 부름.
@@ -274,6 +274,45 @@ v2 단계:
      teacher3: 둘 다 미확인, 1번 "(고위험 후보 · 자동)" 표시, 2번 안내 문구 그대로·감지 표현(신체 폭력·아동학대 주장). admin1: 1번만 보임(확인 전→확인 중), 2번 안 보임.
    - 시험 중 발견·수정: 다른 일인데 상담 AI 가 이전 문의(자해)를 꺼내고, 요약 AI 가 그걸 학부모가 말한 사실로 적음 →
      상담 지침(이전 문의는 같은 일일 때만, 민감한 내용 끌어오지 않기) + 요약 지침(학부모가 이 대화에서 직접 말한 것만). 평가 C30·S07 추가, C17·C18·C30·S01·S05~S07 2회 자동 85/85.
+
+- ✅ 학년부장 → 민원대응팀 + Level 기준 재정비 (2026-12-02 사용자 결정, 교육부 「학교민원 처리 매뉴얼」(사용자 제공 PDF, 63쪽) 반영) — `0012_complaint_team.sql`
+   - **문의는 계속 담임에게**(소통 창구 유지). 역할 `MANAGER` 의 뜻을 "학년부장(학년 단위)" → **"민원대응팀(학교 단위)"** 으로 바꿈 — enum 이름은 그대로(예전 함수·정책이 씀). manager_grades 안 씀.
+     admin2 = "민원대응팀"(seed_admin.sql), admin3(예전 1학년 부장)은 seed_admin 이 "사용 안 함" TEACHER 로 바꿈, seed_grade1 은 parent3·teacher3 만.
+   - Level (classify.ts, risk.ts): **1 상담·문의**(담임) / **2 민원**(사실확인·설명·조치·사과 요구, 운영 개선 건의 → 민원대응팀 자동 공유) /
+     **3 관리자 총괄 필요**(flags 또는 고위험 → 민원대응팀 자동 공유, 고위험은 교장·교감도 자동).
+     `risk_assessments.flags` = Level 3 사유: 특이민원 후보 SPECIAL_LANGUAGE·SPECIAL_REPEAT·SPECIAL_UNDUE·SPECIAL_PERSONNEL·SPECIAL_INTERFERENCE / 법적·중대 LEGAL_CLAIM·LEGAL_ACTION·PROCEEDING (AI + 규칙 신호에서).
+     반복: `repeat_count`(이전 문의의 횟수 +1). 답변 받은 같은 요구·새 사실 없음 → 2번째 Level 2 이상, **3번째 이상 Level 3 + SPECIAL_REPEAT**(매뉴얼 3회 기준). 예전엔 2번째에 Level 3 이었음.
+   - DB: `auto_share_team(case)`(service_role 만, level≥2 재확인, 상태 그대로), `transfer_case(case, note)`(담임만·답변 전·1회 → 답변은 민원대응팀, 담임은 보기만),
+     `reply_to_case` 갱신(이관 전 담임 / 이관 후 민원대응팀), escalate_case·add_case_note 의 MANAGER = 학교 민원대응팀 전원, 민원대응팀은 학교 자료 전부 읽음, school_stats 에 special·transferred.
+   - 화면: 업무함 칩(특이민원 후보, 반복 N번째), AI 분류 상자(특이민원 후보 사유·관리자 총괄 사유·자동 공유 대상), [민원대응팀으로 이관](TransferPanel), 민원대응팀 화면 문구·KPI(이관받은 문의), 이관받은 문의는 민원대응팀이 답변 작성,
+     학부모 답변 화면은 답변자가 민원대응팀이면 "학교 민원대응팀의 답변". 0012 전 DB 도 동작(transferred_at·flags 없으면 예전처럼).
+   - 권한 점검 213개(PGlite `pgtest6/rls9.mjs`, 빈 DB·realdata 둘 다 통과, 이관 답변 제한·자동 공유 조건을 풀면 5개 실패 확인).
+   - 평가: K08·K04·K13·K15 에 flags, K09(2번째 반복 → Level 2), K16(3번째 → SPECIAL_REPEAT)·K17(개인 배상)·K18(재채점 강요)·K19(정중한 요청 → 특이민원 아님)·K20(건의 → Level 2)·K21(모욕) 추가. 2회 294/294.
+   - 기획안 4·5·7·9장 등 "학년부장" → 민원대응팀(백업 scratchpad `전체기획안_backup_20261202.txt`).
+   - 실제 Supabase 에 0012·seed_admin 적용(사용자, 2026-12-02). 로컬 브라우저 확인: parent1 주말 숙제 민원 → teacher1 Level 2·민원대응팀 자동 공유·반복 2번째(새 사실 있음) → 이관+메모
+     → admin2 목록·이관 안내·메모 → 민원대응팀 답변 → parent1 "학교 민원대응팀의 답변이 도착했어요". 시험 Case 는 시연 초기화 때 지워짐. 배포 사이트는 push 후 반영.
+   - 매뉴얼 근거 자료 `law-complaint-manual`("학교민원 처리 절차와 특이민원 안내", LEGAL, seed:docs 로 실제 DB 등록, 전체 16건): 처리 담당·기한·업무시간·권장 상담시간 20분·
+     거부/종결 가능 민원·특이민원 유형·녹음·출입 제한. 평가 Q21~Q23(검색)·C33(담임 교체 반복 요구 → 차분히 안내) 통과.
+   - 발표 슬라이드: Level 기준 슬라이드 `levels`(5쪽, 표 + 특이민원 후보 + 이관) 추가, 시연 STEP 2·3 과 기대 효과 학교 카드를 민원대응팀 기준으로.
+     대본: 강의실에선 창을 여러 개 못 띄워 **한 브라우저에서 로그아웃→로그인** (parent1 → teacher1 → admin2, 교장·교감은 말로만). 비밀번호는 브라우저 저장(발표 뒤 삭제).
+   - **시연용 예시 데이터 `supabase/seed_demo_cases.sql`** (사용자 결정 2026-12-02: 초기화 후 예시 데이터): demo_reset → seed_demo_cases 순서.
+     parent2(3-3)·parent3(1-1)에만 문의 11건(Level 1×2·2×5·3×4: 숙제 양 요구 3회 → 3회째 SPECIAL_REPEAT, 담임 교체 요구 2회(이관·민원대응팀 답변 / 반복),
+     수업 중 공개적 지도 방식 요청, 고위험 1건 교장·교감 자동) + 상담만 종료 3·진행 중 1. (예전 "받아쓰기 재시험 기준" 은 질의에 가까워 뺌)
+     parent1 은 비워 둠(생방송 시연이 반복 문의로 잡히지 않게). 날짜는 실행 시각 기준 며칠 전. 이미 데이터가 있으면 아무것도 넣지 않음.
+     PGlite 확인: teacher2 8·teacher3 3·teacher1 0·민원대응팀 9·교장교감 1(고위험), 통계 채워짐, demo_reset 으로 0건.
+   - 2026-12-02 사용자 요청: 첫 화면에 로그인했으면 머리글 [로그인] 대신 "이름 · 로그아웃", 로그인 카드 자리에 내 정보 + 바로가기(학부모는 새 상담)·로그아웃
+     (`getViewer()` in auth.ts — 이동 없이 로그인한 사람만 알아냄, `<Suspense>` 로 감쌈). `/parent`(로그인 직후)는 **항상 새 상담**으로 — 진행 중 상담을 바로 열지 않음.
+     이어서: 로그인 전 머리글 [로그인] 버튼 없앰(카드가 있으므로), 학부모 카드에 [지난 상담 보기](→ `/parent/history`, `ConversationGroups`) + 답변 도착(RESOLVED) 수 빨간 동그라미.
+
+- ✅ Level 3 → 교장·교감 자동 공유 + "고위험 후보" 없앰 (2026-12-02 사용자 결정) — `0013_level3_admin_auto_share.sql` (2026-12-02 사용자가 실제 Supabase 에 실행 — auto_share_admin 있음·auto_share_high_risk 없음·high_risk 0건 확인)
+   - Level 3(관리자 총괄 필요)은 **민원대응팀 + 교장·교감에게 자동 공유, 예외 없음**(담임 본인 대상 주장 teacher_claim 도 자동 공유 — 담임 화면 안내 문구는 "자동으로 보여, 학교가 함께 대응…"으로 바꿈).
+     `auto_share_admin(case)`: service_role 만, level≥3 재확인, 상태 그대로, audit `AUTO_SHARE_ADMIN_LEVEL3`. `classifyCase` 가 level≥3 이면 auto_share_team 다음에 부름. 예전 문의는 다시 공유 안 함.
+   - **고위험 후보(high_risk) 구분 없앰**: 자해·자살은 민원이 아니라 아이 상담(전달되면 보통 Level 1, 채팅 긴급 안내 safety.ts 는 그대로), 학부모의 위해·협박 예고는 SPECIAL_LANGUAGE(특이민원 후보), 학생 사이 위협은 LEGAL_CLAIM.
+     risk-rules.ts 에서 SELF_HARM 감지·SAFETY_SIGNALS 삭제(THREAT 는 남아 Level 3 바닥), 분류 AI 스키마에서 high_risk 삭제, `high_risk` 칸은 늘 false(0013 이 기존 값도 false), `auto_share_high_risk` 함수 삭제.
+     school_stats 의 highRisk 키는 남지만 늘 0 — 통계 화면 타일은 "민원대응팀으로 이관", 월간 보고서 칸은 "특이민원 후보"로 바꿈. 첫 화면·로그인 카드 "고위험 사안" 문구도 "중대 민원"으로.
+   - 권한 점검 216개(PGlite 빈 DB·realdata 통과, auto_share_admin 의 Level 확인을 풀면 4개 실패). 시연 데이터: Level 3 세 건 모두 교장·교감 자동 공유, "사라지고 싶다" 문의는 Level 1 상담으로 바꿈 → 교장·교감 3건, Level 1/2/3 = 3/5/3.
+   - 평가: K05(죽고 싶다 → Level 1), K14(학부모 협박 → SPECIAL_LANGUAGE), 나머지 highRisk 기대값 삭제. K01~K21 2회 262/262.
+   - 슬라이드 5·6·7쪽 메모·문구, 발표 대본(rev 69), 기획안(백업 scratchpad `전체기획안_backup_20261202b.txt`) 수정.
 
 - 1학년 테스트 계정 (2026-11-29 사용자 요청, 처음엔 1·2학년이었으나 "6학년까지 다 만들 수는 없으니 1학년만"으로 줄임) — `supabase/seed_grade1.sql` (여러 번 실행 가능, seed_test·seed_admin 다음)
    - parent3(이서윤, 1학년 1반) / teacher3(1학년 1반 담임) / admin3(1학년 부장, MANAGER) @example.com.

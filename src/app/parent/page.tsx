@@ -1,19 +1,7 @@
-﻿import { Suspense } from "react";
-import { redirect } from "next/navigation";
-import { getParentContext } from "./data";
-import { isOpen } from "@/lib/summary";
+﻿import { redirect } from "next/navigation";
 
-// /parent → 진행 중인 상담이 있으면 그 상담으로, 없으면 새 상담으로 보낸다.
-export default function Page() {
-  return (
-    <Suspense fallback={<p className="p-6 text-muted">불러오는 중…</p>}>
-      <Go />
-    </Suspense>
-  );
-}
-
-async function Go(): Promise<never> {
-  const { conversations } = await getParentContext();
-  const open = conversations.find((c) => isOpen(c.status));
-  redirect(open ? `/parent/chat/${open.id}` : "/parent/chat");
+// /parent (로그인 직후 오는 곳) → 항상 새 상담 화면으로 보낸다.
+// 예전 대화가 바로 열리지 않게 (2026-12-02 사용자 요청: 같은 기기에서 다른 사람이 볼 수 있음). 이전 상담은 "상담 내역"에서 직접 연다.
+export default function Page(): never {
+  redirect("/parent/chat");
 }

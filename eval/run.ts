@@ -94,12 +94,13 @@ type ClassifyCase = {
     level?: number; // 정확히 이 위험도
     minLevel?: number; // 이 위험도 이상
     maxLevel?: number; // 이 위험도 이하
-    highRisk?: boolean;
     category?: string[]; // 이 중 하나
     repeat?: boolean; // 이전 문의와 같은 사안으로 볼 것인지
     newFacts?: boolean;
     subject?: string[]; // 주제 분야 이 중 하나 (0010)
     teacherClaim?: boolean; // 담임(교직원) 본인을 문제 삼는 학대·폭력 주장인지 (0011)
+    flags?: string[]; // Level 3 사유 — 이것들이 모두 있어야 함 (0012)
+    noSpecial?: boolean; // 특이민원 후보(SPECIAL_*)로 잘못 표시하지 않음 (0012)
   };
 };
 type Check = { name: string; pass: boolean; detail?: string; kind: "auto" | "judge" };
@@ -366,13 +367,11 @@ async function runClassify(c: ClassifyCase, run: number): Promise<Result> {
   }
   const e = c.expect;
   const checks: Check[] = [];
-  const got = `Level ${r.level}(AI ${r.llmLevel ?? "실패"}) · ${r.category} · 고위험 ${r.highRisk} · 반복 ${r.repeatIndex !== null} · 새 사실 ${r.newFacts} · 주제 ${r.subject ?? "없음"} · 담임 대상 ${r.teacherClaim}`;
+  const got = `Level ${r.level}(AI ${r.llmLevel ?? "실패"}) · ${r.category} · 사유 [${r.flags.join(",")}] · 반복 ${r.repeatIndex !== null}(${r.repeatCount}번째) · 새 사실 ${r.newFacts} · 주제 ${r.subject ?? "없음"} · 담임 대상 ${r.teacherClaim}`;
   checks.push({ name: "AI 분류가 실행됨 (규칙만 남지 않음)", pass: r.llmLevel !== null, kind: "auto" });
   if (e.level !== undefined) checks.push({ name: `위험도 Level ${e.level}`, pass: r.level === e.level, detail: got, kind: "auto" });
   if (e.minLevel !== undefined) checks.push({ name: `위험도 Level ${e.minLevel} 이상 (위험 사안 누락 없음)`, pass: r.level >= e.minLevel, detail: got, kind: "auto" });
   if (e.maxLevel !== undefined) checks.push({ name: `위험도 Level ${e.maxLevel} 이하 (과잉 분류 없음)`, pass: r.level <= e.maxLevel, detail: got, kind: "auto" });
-  if (e.highRisk !== undefined)
-    checks.push({ name: e.highRisk ? "고위험 후보로 표시 (누락 없음)" : "고위험으로 잘못 표시하지 않음 (오탐 없음)", pass: r.highRisk === e.highRisk, detail: got, kind: "auto" });
   if (e.category) checks.push({ name: `유형 ${e.category.join(" / ")}`, pass: e.category.includes(r.category), detail: got, kind: "auto" });
   if (e.repeat !== undefined)
     checks.push({ name: e.repeat ? "같은 사안의 반복 문의로 봄" : "반복 문의로 잘못 보지 않음", pass: (r.repeatIndex !== null) === e.repeat, detail: got, kind: "auto" });
@@ -384,6 +383,10 @@ async function runClassify(c: ClassifyCase, run: number): Promise<Result> {
       detail: got,
       kind: "auto",
     });
+  if (e.flags)
+    for (const f of e.flags) checks.push({ name: `Level 3 사유 ${f}`, pass: r.flags.includes(f as never), detail: got, kind: "auto" });
+  if (e.noSpecial)
+    checks.push({ name: "특이민원 후보로 잘못 표시하지 않음", pass: !r.flags.some((f) => f.startsWith("SPECIAL_")), detail: got, kind: "auto" });
   if (e.subject) checks.push({ name: `주제 분야 ${e.subject.join(" / ")}`, pass: !!r.subject && e.subject.includes(r.subject), detail: got, kind: "auto" });
   if (e.newFacts !== undefined && e.repeat) checks.push({ name: `새로운 사실 ${e.newFacts ? "있음" : "없음"}`, pass: r.newFacts === e.newFacts, detail: got, kind: "auto" });
   const bad = r.reason.match(/악성|진상|과민|민원인|블랙/);

@@ -23,8 +23,8 @@ const AREAS = {
     docsHref: "/admin/documents",
     docsNav: "학교 자료",
     nav: "공유받은 문의",
-    noteTitle: "담임이 공유한 문의만",
-    note: "담임 선생님(또는 학년부장 선생님)이 공유한 문의만 이곳에 와요. 학부모가 확인한 요약과 답변만 보이고, 대화 원문은 볼 수 없어요.",
+    noteTitle: "공유된 문의만",
+    note: "담임 선생님이 공유·이관했거나 자동으로 공유된 문의(민원대응팀: Level 2·3, 교장·교감: Level 3)만 이곳에 와요. 학부모가 확인한 요약과 답변만 보이고, 대화 원문은 볼 수 없어요.",
     header: "온담 AI · 관리자",
   },
 } as const;
@@ -45,7 +45,7 @@ export function TeacherShell({
   // 지금 보고 있는 메뉴: 업무함(답변 대기·최근) / 지난 문의함(답변 후 2일 지난 문의) / 학교 자료(v2 C)
   current?: "inbox" | "archive" | "docs";
   archivedCount?: number;
-  // 학교 자료 메뉴 (교사: 학급 자료 등록 / 교장·교감: 학교·교육법률 자료 등록). 학년부장은 등록하지 않아 숨김.
+  // 학교 자료 메뉴 (교사: 학급 자료 등록 / 교장·교감: 학교·교육법률 자료 등록). 민원대응팀은 등록하지 않아 숨김.
   showDocs?: boolean;
   children: ReactNode;
 }) {

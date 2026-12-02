@@ -27,7 +27,10 @@ async function ReplyPage({ params }: { params: Promise<{ caseId: string }> }) {
   const summary = parseSummary(kase.finalSummary);
   const reply = kase.replies.at(-1) ?? null;
   const teacher = kase.classLabel ? `${kase.classLabel} 담임 선생님` : "담임 선생님";
-  const sharedWith = sharedWithLabel(kase.sharedManagerAt, kase.sharedAdminAt);
+  // 담임이 민원대응팀으로 이관한 문의는 민원대응팀이 답변한다 (0012) — 답변자 이름으로 구분
+  const byTeam = !!reply && reply.authorName.includes("민원대응팀");
+  // 민원대응팀이 직접 답했으면 "민원대응팀과 함께 확인" 은 겹치므로 교장·교감만 표시
+  const sharedWith = sharedWithLabel(byTeam ? null : kase.sharedManagerAt, kase.sharedAdminAt);
 
   const steps = [
     { label: "AI 사전상담", at: kase.consultedAt },
@@ -51,7 +54,7 @@ async function ReplyPage({ params }: { params: Promise<{ caseId: string }> }) {
         <div className="flex flex-col gap-2">
           <span className="text-sm text-muted">{formatKoreanDateTime(kase.consultedAt)} 상담 · {teacher}께 전달</span>
           <h2 className="m-0 text-[26px] font-black tracking-[-0.8px] text-heading sm:text-[34px]">
-            {reply ? "선생님의 답변이 도착했어요" : "선생님이 확인하고 있어요"}
+            {reply ? (byTeam ? "학교 민원대응팀의 답변이 도착했어요" : "선생님의 답변이 도착했어요") : "선생님이 확인하고 있어요"}
           </h2>
         </div>
 
@@ -96,7 +99,7 @@ async function ReplyPage({ params }: { params: Promise<{ caseId: string }> }) {
                   <Icon name="user" size={26} />
                 </span>
                 <div className="leading-[1.4]">
-                  <strong className="text-lg">{reply.authorName} 선생님</strong>
+                  <strong className="text-lg">{byTeam ? reply.authorName : `${reply.authorName} 선생님`}</strong>
                   <div className="text-sm text-[#4D6157]">{formatKoreanDateTime(reply.createdAt)}</div>
                 </div>
               </div>

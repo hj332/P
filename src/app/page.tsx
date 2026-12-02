@@ -1,5 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
+import { Suspense } from "react";
+import { getViewer } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import { LogoutButton } from "@/components/LogoutButton";
 import { AiAvatar, LogoMark, Wordmark } from "@/components/brand/Logo";
 import { Icon } from "@/components/brand/icons";
 import { LoginCard } from "@/components/landing/LoginCard";
@@ -68,12 +72,10 @@ function SiteHeader() {
             </span>
             {SCHOOL_NAME}
           </span>
-          <a
-            href="#login"
-            className="flex min-h-11 items-center rounded-full bg-deep-green px-5 text-[15px] font-bold text-white hover:bg-[#0A3A2B]"
-          >
-            로그인
-          </a>
+          {/* 로그인한 상태면 "박하늘 학부모 · 로그아웃". 로그인 전에는 버튼 없음 — 아래 로그인 카드가 크게 있으므로 (2026-12-02 사용자 요청) */}
+          <Suspense fallback={null}>
+            <HeaderAccount />
+          </Suspense>
         </div>
       </div>
     </header>
@@ -148,7 +150,9 @@ function Hero() {
         </div>
 
         <div className="flex min-w-0 flex-[1_1_460px] justify-center">
-          <LoginCard id="login" />
+          <Suspense fallback={<LoginCard id="login" />}>
+            <HeroAccount />
+          </Suspense>
         </div>
       </div>
     </section>
@@ -460,7 +464,7 @@ function Tools() {
           <div className="flex flex-[1_1_180px] flex-col gap-3.5">
             <h3 className="m-0 text-2xl font-black">관리자 대시보드</h3>
             <Check>상담 통계 분석</Check>
-            <Check>고위험 사안 관리</Check>
+            <Check>중대 민원 관리</Check>
             <Check>도입 및 운영 지원</Check>
           </div>
           <div aria-hidden className="flex flex-[1_1_220px] flex-col gap-2.5 rounded-2xl bg-deep-green p-3.5">
@@ -468,7 +472,7 @@ function Tools() {
               {[
                 ["상담 시작", "68", "text-white"],
                 ["교사 전달", "21", "text-white"],
-                ["긴급", "2", "text-[#FFB4A8]"],
+                ["Level 3", "2", "text-[#FFB4A8]"],
               ].map(([l, v, c]) => (
                 <div key={l} className="rounded-lg bg-[#1C5E49] p-2 text-[11px] text-[#CDE7D6]">
                   {l}
@@ -563,5 +567,81 @@ function SiteFooter() {
         </div>
       </div>
     </footer>
+  );
+}
+
+// 머리글 오른쪽: 로그인했으면 내 이름 · 로그아웃 (로그인 전에는 아무것도 없음)
+async function HeaderAccount() {
+  const viewer = await getViewer();
+  if (!viewer) return null;
+  return <LogoutButton userName={viewer.display_name} to="/" />;
+}
+
+// 학부모: 선생님 답변이 왔는데 아직 [답변 잘 받았어요]를 누르지 않은 문의 수 (학부모 RLS 라 본인 것만)
+async function unreadReplies() {
+  const supabase = await createClient();
+  const { count } = await supabase.from("cases").select("id", { count: "exact", head: true }).eq("status", "RESOLVED");
+  return count ?? 0;
+}
+
+const WELCOME: Record<string, { desc: string; button: string; href?: string }> = {
+  PARENT: { desc: "궁금하거나 걱정되는 일을 편하게 이야기해 주세요. 내가 확인한 내용만 학교에 전달돼요.", button: "새 상담 시작하기", href: "/parent/chat" },
+  TEACHER: { desc: "학부모가 전달에 동의한 문의를 정리된 요약으로 확인할 수 있어요.", button: "업무함으로 가기" },
+  MANAGER: { desc: "민원대응팀에 공유·이관된 문의를 확인할 수 있어요.", button: "공유받은 문의 보기" },
+  ADMIN: { desc: "공유받은 문의와 학교 익명 통계를 확인할 수 있어요.", button: "관리자 화면으로 가기" },
+};
+
+// 첫 화면 로그인 카드 자리: 로그인했으면 내 정보와 바로가기·로그아웃
+async function HeroAccount() {
+  const viewer = await getViewer();
+  if (!viewer) return <LoginCard id="login" />;
+  const w = WELCOME[viewer.role] ?? WELCOME.TEACHER;
+  const unread = viewer.role === "PARENT" ? await unreadReplies() : 0;
+  return (
+    <div
+      id="login"
+      className="box-border flex w-full max-w-[620px] min-w-0 scroll-mt-6 flex-col gap-[22px] rounded-[28px] border border-line bg-white px-6 py-8 shadow-[0_24px_60px_rgba(15,77,58,0.10)] sm:px-11 sm:py-10"
+    >
+      <div className="flex items-center gap-3.5">
+        <span className="flex size-14 items-center justify-center rounded-full bg-parent-bubble text-deep-green">
+          <Icon name="user" size={28} />
+        </span>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm text-muted">{SCHOOL_NAME} · 로그인 중</span>
+          <strong className="text-2xl font-black tracking-[-0.5px] text-heading">{viewer.display_name}</strong>
+        </div>
+      </div>
+      <p className="m-0 text-base leading-[1.7] text-body">{w.desc}</p>
+      <div className="flex flex-wrap items-start gap-3">
+        <Link
+          href={w.href ?? viewer.home}
+          className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-xl bg-deep-green px-6 text-[17px] font-bold text-white hover:bg-[#0A3A2B]"
+        >
+          {w.button}
+        </Link>
+        {viewer.role === "PARENT" && (
+          // 답변 도착 문구는 [지난 상담 보기] 바로 밑에 (2026-12-02 사용자 요청)
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Link
+              href="/parent/history"
+              aria-label={unread ? `지난 상담 보기, 선생님 답변 ${unread}건 도착` : "지난 상담 보기"}
+              className="relative flex min-h-[52px] items-center justify-center gap-2 rounded-xl border-[1.5px] border-deep-green bg-white px-6 text-[17px] font-bold text-deep-green hover:bg-bg-soft"
+            >
+              지난 상담 보기
+              {unread > 0 && (
+                <span className="absolute -top-2.5 -right-2.5 flex size-7 items-center justify-center rounded-full bg-[#D9483B] text-sm font-black text-white shadow-[0_0_0_3px_#fff]">
+                  {unread}
+                </span>
+              )}
+            </Link>
+            {unread > 0 && (
+              <p className="m-0 text-center text-sm font-bold text-ok-fg">
+                선생님 답변이 {unread}건 도착했어요
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

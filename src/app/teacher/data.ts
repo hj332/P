@@ -8,7 +8,7 @@ import { monthRange, statPeriods } from "@/lib/stat-periods";
 
 // 교사 업무함·관리자 목록 데이터. 로그인한 사람의 권한(RLS)으로 읽으므로
 //  - 교사: "학부모가 전달에 동의했고, 나에게 배정됐고, 내 학급 학생인" Case 만
-//  - 교장·교감(ADMIN)·학년부장(MANAGER): "담임이 나와 공유한" Case 만
+//  - 교장·교감(ADMIN)·민원대응팀(MANAGER): "나와 공유된" Case 만 (담임 공유·이관, Level 2·3 → 민원대응팀, Level 3 → 교장·교감 자동 공유)
 // 나온다. 상담 원문(conversations/messages)은 교사·관리자 정책이 없어 읽을 수 없다.
 
 export type InboxCase = {
@@ -16,8 +16,9 @@ export type InboxCase = {
   status: string;
   createdAt: string;
   escalatedAt: string | null;
-  sharedManagerAt: string | null; // 학년부장과 공유한 때
+  sharedManagerAt: string | null; // 민원대응팀과 공유한 때 (DB 칸 이름은 예전 학년부장 시절 그대로)
   sharedAdminAt: string | null; // 교장·교감과 공유한 때
+  transferredAt: string | null; // 민원대응팀으로 이관한 때 (0012) — 이관 후 답변은 민원대응팀
   // 이 화면을 보는 사람(담임 또는 공유받은 사람)이 이 문의를 처음 연 때. assignments RLS 가 내 배정만 돌려준다.
   myViewedAt: string | null;
   studentName: string;
@@ -30,13 +31,22 @@ export type InboxCase = {
 
 type Supa = Awaited<ReturnType<typeof requireRole>>["supabase"];
 
+const CASE_COLUMNS =
+  "id, status, created_at, escalated_at, shared_manager_at, shared_admin_at, final_summary, students(name, classes(grade, class_no)), case_replies(body, author_name, created_at), assignments(viewed_at), case_share_notes(author_name, target, note, created_at), risk_assessments!risk_assessments_case_id_fkey(*)";
+
 export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" | "escalated_at" } = {}) {
-  const { data, error } = await supabase
+  const order = opts.orderBy ?? "created_at";
+  let { data, error } = await supabase
     .from("cases")
-    .select(
-      "id, status, created_at, escalated_at, shared_manager_at, shared_admin_at, final_summary, students(name, classes(grade, class_no)), case_replies(body, author_name, created_at), assignments(viewed_at), case_share_notes(author_name, target, note, created_at), risk_assessments!risk_assessments_case_id_fkey(*)",
-    )
-    .order(opts.orderBy ?? "created_at", { ascending: false });
+    .select(`transferred_at, ${CASE_COLUMNS}`)
+    .order(order, { ascending: false });
+  // 0012(transferred_at)를 아직 실행하지 않은 DB
+  if (error && error.message.includes("transferred_at")) {
+    ({ data, error } = (await supabase.from("cases").select(CASE_COLUMNS).order(order, { ascending: false })) as unknown as {
+      data: typeof data;
+      error: typeof error;
+    });
+  }
   if (error) console.error("[cases]", error.message);
 
   return (data ?? []).map((c): InboxCase => {
@@ -54,6 +64,7 @@ export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" |
       escalatedAt: c.escalated_at,
       sharedManagerAt: c.shared_manager_at,
       sharedAdminAt: c.shared_admin_at,
+      transferredAt: (c as { transferred_at?: string | null }).transferred_at ?? null,
       myViewedAt: mine[0]?.viewed_at ?? null,
       studentName: st?.name ?? "학생",
       classLabel: st?.classes ? `${st.classes.grade}학년 ${st.classes.class_no}반` : null,

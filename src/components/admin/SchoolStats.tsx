@@ -23,7 +23,9 @@ export type StatBlock = {
   level1: number;
   level2: number;
   level3: number;
-  highRisk: number;
+  highRisk?: number; // 0013 부터 쓰지 않음 (늘 0)
+  special?: number; // 특이민원 후보 (0012)
+  transferred?: number; // 민원대응팀으로 이관 (0012)
   repeats: number;
   unclassified: number;
   subjects?: Record<string, number>;
@@ -33,9 +35,9 @@ export type SchoolStatsData = { all: StatBlock; grades: StatBlock[] };
 export type PeriodStats = Period & { stats: SchoolStatsData };
 
 const LEVELS: { key: "level1" | "level2" | "level3"; label: string }[] = [
-  { key: "level1", label: "Level 1 · 일반 문의·상담" },
-  { key: "level2", label: "Level 2 · 불만·민원" },
-  { key: "level3", label: "Level 3 · 관리자 검토 필요" },
+  { key: "level1", label: "Level 1 · 상담·문의" },
+  { key: "level2", label: "Level 2 · 민원" },
+  { key: "level3", label: "Level 3 · 관리자 총괄 필요" },
 ];
 
 const countText = (v: number | undefined) => (v === undefined ? "-" : String(v));
@@ -98,8 +100,8 @@ export function StatsBody({ cur }: { cur: StatBlock }) {
         <Tile label="AI 상담 시작" value={cur.consultations} sub={`진행 중 ${countText(cur.inProgress)}`} />
         <Tile label="AI 상담에서 종료" value={cur.closedByAi} sub="학교에 전달 안 됨" />
         <Tile label="학교에 전달" value={cur.sentToSchool} sub="학부모가 동의한 문의" strong />
-        <Tile label="관리자 공유" value={cur.shared} sub="학년부장·교장·교감" />
-        <Tile label="답변 완료" value={cur.replied} sub="담임 선생님 답변" />
+        <Tile label="민원대응팀·관리자 공유" value={cur.shared} sub={cur.transferred !== undefined ? `민원대응팀 이관 ${cur.transferred}` : "민원대응팀·교장·교감"} />
+        <Tile label="답변 완료" value={cur.replied} sub="담임 선생님·민원대응팀 답변" />
       </div>
 
       <div className="grid gap-5 md:grid-cols-2">
@@ -117,20 +119,25 @@ export function StatsBody({ cur }: { cur: StatBlock }) {
         />
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        <div className="flex items-center gap-3 rounded-2xl bg-danger-bg px-4 py-3 text-danger-fg">
-          <Icon name="shieldCheck" size={20} />
-          <span className="flex-1 text-sm font-bold">안전 관련 고위험 후보</span>
-          <span className="text-2xl font-black">{countText(cur.highRisk)}</span>
+      <div className="grid gap-2.5 sm:grid-cols-3">
+        <div className="flex items-center gap-3 rounded-2xl bg-bg-soft px-4 py-3 text-ok-fg">
+          <Icon name="send" size={20} />
+          <span className="flex-1 text-sm font-bold">민원대응팀으로 이관</span>
+          <span className="text-2xl font-black">{countText(cur.transferred)}</span>
         </div>
         <div className="flex items-center gap-3 rounded-2xl bg-warn-bg px-4 py-3 text-warn-fg">
           <Icon name="clock" size={20} />
           <span className="flex-1 text-sm font-bold">동일 사안 반복 문의</span>
           <span className="text-2xl font-black">{countText(cur.repeats)}</span>
         </div>
+        <div className="flex items-center gap-3 rounded-2xl bg-[#F5F2FD] px-4 py-3 text-[#4B3A84]">
+          <Icon name="info" size={20} />
+          <span className="flex-1 text-sm font-bold">특이민원 후보</span>
+          <span className="text-2xl font-black">{countText(cur.special)}</span>
+        </div>
       </div>
       <p className="m-0 text-xs leading-[1.6] text-muted">
-        표시만 해요 — 알림이나 자동 배정은 없어요. 내용은 담임 선생님이 공유한 문의만 볼 수 있어요.
+        AI 분류는 참고용이에요. 내용은 공유받은 문의만 볼 수 있어요. (Level 2·3 은 민원대응팀, Level 3 은 교장·교감 선생님께도 자동으로 보여요)
       </p>
     </>
   );

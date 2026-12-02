@@ -14,14 +14,14 @@ export default function Page({ searchParams }: { searchParams: Promise<{ month?:
   );
 }
 
-const ROWS: { key: "consultations" | "closedByAi" | "sentToSchool" | "shared" | "replied" | "level3" | "highRisk" | "repeats"; label: string }[] = [
+const ROWS: { key: "consultations" | "closedByAi" | "sentToSchool" | "shared" | "replied" | "level3" | "special" | "repeats"; label: string }[] = [
   { key: "consultations", label: "AI 상담" },
   { key: "closedByAi", label: "AI에서 종료" },
   { key: "sentToSchool", label: "학교 전달" },
   { key: "shared", label: "관리자 공유" },
   { key: "replied", label: "답변 완료" },
   { key: "level3", label: "Level 3" },
-  { key: "highRisk", label: "고위험 후보" },
+  { key: "special", label: "특이민원 후보" },
   { key: "repeats", label: "반복 문의" },
 ];
 

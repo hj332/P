@@ -7,7 +7,8 @@ import { REPLY_MAX, type ShareTarget } from "@/lib/cases";
 import { parseSummary } from "@/lib/summary";
 
 // 교사 업무함의 서버 함수. 전부 "로그인한 교사 권한(RLS)"으로 동작한다.
-// 답변 저장·상태 변경은 DB 함수(reply_to_case / escalate_case)가 권한을 다시 확인한다.
+// 답변 저장·상태 변경은 DB 함수(reply_to_case / escalate_case / transfer_case)가 권한을 다시 확인한다.
+// MANAGER = 민원대응팀 (학교 단위, 2026-12-02 학년부장에서 바뀜 — 0012)
 
 export type DraftResult = { ok: true; draft: string } | { ok: false; error: string };
 export type TeacherActionResult = { ok: true } | { ok: false; error: string };
@@ -47,13 +48,14 @@ export async function sendReply(caseId: string, body: string): Promise<TeacherAc
   if (error) {
     console.error("[reply_to_case]", error.message);
     if (error.message.includes("이미 답변")) return { ok: false, error: "이미 답변한 문의예요. 화면을 새로 고쳐 주세요." };
+    if (error.message.includes("이관한 문의")) return { ok: false, error: "민원대응팀으로 이관한 문의예요. 답변은 민원대응팀이 보내요." };
     return { ok: false, error: "답변을 보내지 못했어요. 잠시 후 다시 시도해 주세요." };
   }
   return { ok: true };
 }
 
 // [관리자와 공유] → Case 상태 ESCALATED (DB 함수 escalate_case)
-//   담임: MANAGER(그 학생 학년의 학년부장) 또는 ADMIN(교장·교감) / 학년부장: ADMIN 만
+//   담임: MANAGER(민원대응팀) 또는 ADMIN(교장·교감) / 민원대응팀: ADMIN 만
 //   note: 받는 선생님께 남기는 메모(선택). 교직원만 보고 학부모에게는 보이지 않는다.
 export async function escalateCase(caseId: string, target: ShareTarget, note = ""): Promise<TeacherActionResult> {
   const { supabase } = await requireRole(["TEACHER", "MANAGER"]);
@@ -65,17 +67,17 @@ export async function escalateCase(caseId: string, target: ShareTarget, note = "
   const { error } = await supabase.rpc("escalate_case", { p_case_id: caseId, p_target: target, p_note: memo || null });
   if (error) {
     console.error("[escalate_case]", error.message);
-    if (error.message.includes("학년부장 계정이 없어")) return { ok: false, error: "이 학년의 학년부장 선생님이 등록되어 있지 않아 공유할 수 없어요." };
+    if (error.message.includes("민원대응팀 계정이 없어")) return { ok: false, error: "민원대응팀이 등록되어 있지 않아 공유할 수 없어요." };
     if (error.message.includes("관리자 계정이 없어")) return { ok: false, error: "교장·교감 선생님 계정이 등록되어 있지 않아 공유할 수 없어요." };
-    if (error.message.includes("교장·교감 선생님께만")) return { ok: false, error: "학년부장 선생님은 교장·교감 선생님께만 공유할 수 있어요." };
+    if (error.message.includes("교장·교감 선생님께만")) return { ok: false, error: "민원대응팀은 교장·교감 선생님께만 공유할 수 있어요." };
     if (error.message.includes("이미")) return { ok: false, error: "이미 공유했거나 답변한 문의예요. 화면을 새로 고쳐 주세요." };
     return { ok: false, error: "관리자와 공유하지 못했어요. 잠시 후 다시 시도해 주세요." };
   }
   return { ok: true };
 }
 
-// [메모 남기기] 교장·교감이 공유받은 문의에 담임(TEACHER)·학년부장(MANAGER) 앞으로 메모를 남긴다 (DB 함수 add_case_note).
-// 학년부장 앞 메모는 아직 학년부장과 공유되지 않은 문의라면 그 학년 학년부장에게도 공유된다.
+// [메모 남기기] 교장·교감이 공유받은 문의에 담임(TEACHER)·민원대응팀(MANAGER) 앞으로 메모를 남긴다 (DB 함수 add_case_note).
+// 민원대응팀 앞 메모는 아직 민원대응팀과 공유되지 않은 문의라면 민원대응팀에도 공유된다.
 export async function addCaseNote(caseId: string, target: "TEACHER" | "MANAGER", note: string): Promise<TeacherActionResult> {
   const { supabase } = await requireRole(["ADMIN"]);
   if (!UUID.test(caseId)) return { ok: false, error: "문의를 찾을 수 없어요." };
@@ -87,8 +89,26 @@ export async function addCaseNote(caseId: string, target: "TEACHER" | "MANAGER",
   const { error } = await supabase.rpc("add_case_note", { p_case_id: caseId, p_target: target, p_note: memo });
   if (error) {
     console.error("[add_case_note]", error.message);
-    if (error.message.includes("학년부장 계정이 없어")) return { ok: false, error: "이 학년의 학년부장 선생님이 등록되어 있지 않아요." };
+    if (error.message.includes("민원대응팀 계정이 없어")) return { ok: false, error: "민원대응팀이 등록되어 있지 않아요." };
     return { ok: false, error: "메모를 남기지 못했어요. 잠시 후 다시 시도해 주세요." };
+  }
+  return { ok: true };
+}
+
+// [민원대응팀으로 이관] 담임만, 답변 전, 한 번 (DB 함수 transfer_case, 0012).
+// 이관하면 학부모님께 보내는 답변은 민원대응팀이 쓰고, 담임은 계속 내용을 볼 수 있다. note: 민원대응팀께 남기는 메모(선택).
+export async function transferCase(caseId: string, note = ""): Promise<TeacherActionResult> {
+  const { supabase } = await requireRole(["TEACHER"]);
+  if (!UUID.test(caseId)) return { ok: false, error: "문의를 찾을 수 없어요." };
+  const memo = note.trim();
+  if (memo.length > 1000) return { ok: false, error: "메모는 1000자까지 쓸 수 있어요." };
+
+  const { error } = await supabase.rpc("transfer_case", { p_case_id: caseId, p_note: memo || null });
+  if (error) {
+    console.error("[transfer_case]", error.message);
+    if (error.message.includes("민원대응팀 계정이 없어")) return { ok: false, error: "민원대응팀이 등록되어 있지 않아 이관할 수 없어요." };
+    if (error.message.includes("이미")) return { ok: false, error: "이미 이관했거나 답변한 문의예요. 화면을 새로 고쳐 주세요." };
+    return { ok: false, error: "이관하지 못했어요. 잠시 후 다시 시도해 주세요." };
   }
   return { ok: true };
 }

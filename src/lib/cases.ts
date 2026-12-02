@@ -28,23 +28,24 @@ export function canReply(status: string) {
 
 // 공유 대상 (DB 함수 escalate_case 의 p_target)
 export type ShareTarget = "MANAGER" | "ADMIN";
+// MANAGER = 민원대응팀 (학교 단위, 2026-12-02 학년부장에서 바뀜 — DB 역할 이름은 그대로)
 export const SHARE_TARGETS: Record<ShareTarget, { label: string; who: string }> = {
-  MANAGER: { label: "학년부장 선생님께", who: "학년부장 선생님" },
+  MANAGER: { label: "민원대응팀에", who: "민원대응팀" },
   ADMIN: { label: "교장·교감 선생님께", who: "교장·교감 선생님" },
 };
 
 // 공유할 때 남긴 메모 (교직원만 봄)
-// 메모 받는 사람: 공유 대상(학년부장·교장교감) + 담임 (교장·교감이 담임에게 남기는 메모, 0007)
+// 메모 받는 사람: 공유 대상(민원대응팀·교장교감) + 담임 (교장·교감이 담임에게 남기는 메모, 0007)
 export type NoteTarget = ShareTarget | "TEACHER";
 export const NOTE_TO: Record<NoteTarget, string> = {
   TEACHER: "담임 선생님",
-  MANAGER: "학년부장 선생님",
+  MANAGER: "민원대응팀",
   ADMIN: "교장·교감 선생님",
 };
 export type ShareNote = { authorName: string; target: NoteTarget; note: string; createdAt: string };
 
 // 보는 사람이 아직 공유할 수 있는 대상 (DB 함수 escalate_case 와 같은 기준)
-//   담임: 답변 전이면 학년부장·교장교감 각각 한 번 / 학년부장: 교장·교감에게만 / 교장·교감: 없음
+//   담임: 답변 전이면 민원대응팀·교장교감 각각 한 번 / 민원대응팀: 교장·교감에게만 / 교장·교감: 없음
 export function shareableTargets(
   c: { status: string; sharedManagerAt: string | null; sharedAdminAt: string | null },
   viewerRole: string,
@@ -58,8 +59,22 @@ export function shareableTargets(
 
 // 학부모 화면: 누구와 함께 확인한 문의인지
 export function sharedWithLabel(sharedManagerAt: string | null, sharedAdminAt: string | null) {
-  const who = [sharedManagerAt && "학년부장 선생님", sharedAdminAt && "교장·교감 선생님"].filter(Boolean);
+  const who = [sharedManagerAt && "민원대응팀", sharedAdminAt && "교장·교감 선생님"].filter(Boolean);
   return who.length ? who.join(", ") : null;
+}
+
+// [민원대응팀으로 이관] (0012 transfer_case): 담임만, 답변 전, 한 번. 이관하면 답변은 민원대응팀이 한다.
+export function canTransfer(c: { status: string; transferredAt: string | null }, viewerRole: string) {
+  return viewerRole === "TEACHER" && canReply(c.status) && !c.transferredAt;
+}
+
+// 이 화면을 보는 사람이 답변을 쓸 수 있는가 (DB 함수 reply_to_case 와 같은 기준)
+//   담임: 이관 전 / 민원대응팀: 이관 후 / 교장·교감: 없음
+export function canWriteReply(c: { status: string; transferredAt: string | null }, viewerRole: string) {
+  if (!canReply(c.status)) return false;
+  if (viewerRole === "TEACHER") return !c.transferredAt;
+  if (viewerRole === "MANAGER") return !!c.transferredAt;
+  return false;
 }
 
 export function hasReply(status: string | null | undefined) {

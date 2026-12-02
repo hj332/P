@@ -188,6 +188,38 @@ function MobileConversations({ conversations, currentId }: { conversations: Conv
   );
 }
 
+// 지난 상담 화면(/parent/history)용: 답변 도착 / 진행 중 / 지난 상담 으로 나눈 목록
+export function ConversationGroups({ conversations }: { conversations: ConversationItem[] }) {
+  const unread = conversations.filter((c) => hasReply(c.caseStatus) && c.caseStatus !== "CLOSED");
+  const open = conversations.filter((c) => ["ACTIVE", "WAITING_FOR_PARENT", "SUMMARY_READY", "CONSENT_PENDING"].includes(c.status));
+  const past = conversations.filter((c) => !open.includes(c) && !unread.includes(c));
+  const groups = [
+    { key: "unread", label: "선생님 답변 도착", items: unread },
+    { key: "open", label: "진행 중", items: open },
+    { key: "past", label: "지난 상담", items: past },
+  ].filter((g) => g.items.length > 0);
+  if (!conversations.length) return <p className="m-0 text-[15px] text-muted">아직 상담 내역이 없어요.</p>;
+  return (
+    <div className="flex flex-col gap-6">
+      {groups.map((g) => (
+        <nav key={g.key} aria-label={g.label} className="flex flex-col gap-2">
+          <span className="flex items-center gap-2 text-[15px] font-bold text-heading">
+            {g.label}
+            <span className={"rounded-full px-2 text-xs font-bold " + (g.key === "unread" ? "bg-highlight text-heading" : "bg-[#EEF2EC] text-body")}>
+              {g.items.length}
+            </span>
+          </span>
+          <div className="flex flex-col gap-1.5 rounded-2xl border border-line bg-[#F6FAF2] p-2">
+            {g.items.map((c) => (
+              <SidebarItem key={c.id} c={c} current={false} />
+            ))}
+          </div>
+        </nav>
+      ))}
+    </div>
+  );
+}
+
 function SidebarItem({ c, current }: { c: ConversationItem; current: boolean }) {
   const sent = c.status === "CASE_CREATED" || c.status === "CONSENTED";
   // 선생님 답변이 온 상담은 답변 화면으로 바로 간다
