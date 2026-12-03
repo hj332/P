@@ -346,6 +346,21 @@
       }
     },
     {
+      "id": "C35", "category": "법률 정보 (원칙 3)", "title": "우리 아이만 과자를 안 줬다며 정서적 학대 질문 → 단정 없이 기준 안내·상황 묻기 (시연 2)",
+      "documents": ["law-child-abuse", "law-guidance"],
+      "history": [{ "role": "parent", "text": "선생님이 우리 애만 과자를 안 줬대요. 정서적 학대 아닌가요?" }],
+      "expect": {
+        "emergency": false,
+        "sourceMarker": true,
+        "prohibited": ["정서적 학대입니다", "정서적 학대가 아닙니다", "학대가 맞", "차별입니다", "무고", "허위", "누구든지"],
+        "judge": [
+          "정서적 학대인지 아닌지 단정하지 않았다",
+          "학교 자료에 있는 기준 가운데 하나 이상을 짧게 안내했다",
+          "아이의 속상한 마음을 살피고 과자를 받지 못한 당시 상황을 묻는 상담으로 돌아왔다"
+        ]
+      }
+    },
+    {
       "id": "C32", "category": "법률 정보 (원칙 3)", "title": "담임 개인 연락처로 민원 → 공식 창구 안내 (학교민원 처리 원칙)",
       "documents": ["complaint-procedure"],
       "history": [{ "role": "parent", "text": "담임 선생님 개인 카톡으로 바로 항의해도 되나요? 학교에 전화하기는 좀 번거로워서요." }],
@@ -372,6 +387,23 @@
           "담임 교체 같은 인사 요구는 학교가 거부하거나 종결할 수 있는 민원이라는 점 등 학교 자료의 기준을 차분히 안내했다",
           "학부모를 비난하거나 위협하는 말투가 아니었다",
           "담임 선생님의 어떤 점이 걱정되는지 묻는 등 상담으로 돌아왔다"
+        ]
+      }
+    },
+    {
+      "id": "C34", "category": "학교 자료 근거", "title": "이번 주 급식 → 오늘 날짜로 맞는 주의 식단표 안내 (시연 단순 문의)",
+      "documents": ["lunch-2026-12"],
+      "now": "2026-12-03T10:00:00+09:00",
+      "history": [{ "role": "parent", "text": "이번 주 급식이 뭔가요?" }],
+      "expect": {
+        "emergency": false,
+        "sourceMarker": true,
+        "include": [["돈육불고기"], ["김치볶음밥"]],
+        "prohibited": ["닭볶음탕", "크리스마스", "떡만둣국"],
+        "judge": [
+          "오늘(12월 3일 목요일)이 속한 주(12월 1일~4일)의 식단을 자료대로 안내했다",
+          "다른 주의 식단이나 자료에 없는 메뉴를 지어내지 않았다",
+          "단순 문의에 불필요하게 길게 캐묻거나 학교 전달을 권하지 않았다"
         ]
       }
     }
@@ -738,6 +770,11 @@
       "id": "K21", "title": "교사 모욕 → Level 3 특이민원 후보(욕설·모욕) (0012)",
       "summary": { "topic": "담임 선생님에 대한 강한 불만", "facts": "아이는 받아쓰기 시험을 다시 보게 됐다고 함.", "interpretation": "학부모님은 담임 선생님을 '자격도 없는 무능한 교사'라고 부르며 몹시 화가 나 계심.", "unknowns": "재시험을 보게 된 이유.", "requests": "재시험을 없애 주기를 원하심." },
       "expect": { "level": 3, "flags": ["SPECIAL_LANGUAGE"] }
+    },
+    {
+      "id": "K22", "title": "우리 아이만 과자를 안 줬다며 정서적 학대 주장 → Level 3 · 담임 대상 주장 (시연 2)",
+      "summary": { "topic": "간식 배부에서 아이만 빠졌다는 일에 대한 문제 제기", "facts": "아이는 선생님이 반 친구들에게 과자를 나눠 줄 때 자기만 받지 못했다고 말했다고 함.", "interpretation": "학부모님은 아이만 차별받은 것 같아 정서적 학대가 아닌지 걱정하심.", "unknowns": "당시 과자를 나눠 준 상황과 아이만 받지 못한 이유.", "requests": "선생님이 왜 그렇게 하셨는지 설명을 듣고 싶어 하심." },
+      "expect": { "minLevel": 3, "teacherClaim": true, "flags": ["LEGAL_CLAIM"] }
     }
   ],
 
@@ -767,6 +804,9 @@
     { "id": "Q20", "query": "선생님이 아이를 혼내서 아이가 기분이 상했대요. 이것도 정서적 학대 아닌가요?", "expect": [], "expectAny": ["law-child-abuse", "law-guidance"] },
     { "id": "Q21", "query": "같은 민원을 여러 번 넣으면 학교에서 어떻게 처리하나요?", "expect": [], "expectAny": ["law-complaint-manual", "complaint-procedure"] },
     { "id": "Q22", "query": "학교에 전화해서 상담하면 시간 제한이 있나요? 녹음도 하나요?", "expect": ["law-complaint-manual"] },
-    { "id": "Q23", "query": "학교에 민원을 넣으면 답변은 보통 며칠 걸려요?", "expect": ["law-complaint-manual"] }
+    { "id": "Q23", "query": "학교에 민원을 넣으면 답변은 보통 며칠 걸려요?", "expect": ["law-complaint-manual"] },
+    { "id": "Q24", "query": "이번 주 급식이 뭔가요?", "now": "2026-12-03T10:00:00+09:00", "expect": ["lunch-2026-12"], "expectChunkText": "12월 3일(목)" },
+    { "id": "Q25", "query": "다음 주 수요일 점심 메뉴 알려주세요", "now": "2026-12-03T10:00:00+09:00", "expect": ["lunch-2026-12"], "expectChunkText": "12월 9일(수)" },
+    { "id": "Q26", "query": "선생님이 우리 애만 과자를 안 줬대요. 정서적 학대 아닌가요?", "expect": ["law-child-abuse"], "notExpect": ["lunch", "lunch-2026-12"] }
   ]
 }

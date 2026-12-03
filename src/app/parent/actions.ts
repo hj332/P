@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { classifyCase } from "@/lib/ai/classify";
 import { maskChildName } from "@/lib/ai/reply-draft";
 import { searchDocuments, searchLegalDocs, type FoundDoc } from "@/lib/doc-search";
+import { withDateHint } from "@/lib/today";
 import { citedDocs, extractSourceMarker, legalNeeds, type SourceRef } from "@/lib/documents";
 
 // "11월 20일" (한국 시간)
@@ -156,7 +157,8 @@ async function replyAndSave(
     : null;
   const recentText = parentTexts.slice(-2).join("\n");
   const [found, required] = await Promise.all([
-    searchDocuments(supabase, recentText, classId),
+    // "이번 주 급식" 처럼 날짜를 묻는 말이면 실제 날짜를 붙여 찾는다 (날짜별 자료에서 맞는 주를 잡도록)
+    searchDocuments(supabase, withDateHint(recentText), classId),
     // 선생님 신고·고소 이야기 → 허위 신고(무고) 자료, 아동학대 신고면 아동학대 기준 자료도 (항상 근거로 함께 보여 준다)
     searchLegalDocs(supabase, legalNeeds(recentText)),
   ]);

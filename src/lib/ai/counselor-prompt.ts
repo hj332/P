@@ -1,5 +1,6 @@
 import "server-only";
 import { SUMMARY_MARKER } from "@/lib/summary";
+import { todayInfo } from "@/lib/today";
 
 // 학부모 상담 AI(기획안 10-A)의 지침.
 // 기획안 2장(핵심 원칙), 3장(사례), 8장(공감 → 탐색 → 정리 → 안내 → 확인·선택),
@@ -16,6 +17,8 @@ export function buildCounselorPrompt(ctx: {
   previousCases?: { date: string; topic: string; reply: string | null }[];
   // 학부모의 이번 질문과 비슷한 학교 자료 조각 (기획안 11-3, 학부모가 읽을 수 있는 자료만)
   documents?: { title: string; source: string; content: string }[];
+  // 오늘 날짜 (평가에서 고정할 때만 넘긴다)
+  now?: Date;
 }) {
   const noticeNote = ctx.emergencyNoticeShown
     ? `\n\n## 이번 답변에 대해
@@ -76,10 +79,18 @@ ${list}
   지금 대화에서는 학부모님이 이번에 직접 말씀하신 것만 이야기한다. (2026-11-30 시험: 다른 일인데 이전 문의의 자해 이야기를 꺼낸 적 있음)`;
 }
 
-function base(ctx: { schoolName: string; childLabel: string | null }) {
+// "이번 주 급식", "내일 준비물" 처럼 날짜가 필요한 질문을 학교 자료의 날짜와 맞추도록 (2026-12-03)
+function dateNote(now?: Date) {
+  const t = todayInfo(now);
+  return `오늘(한국 시간): ${t.today}. 이번 주(월~금): ${t.thisWeek}. 다음 주: ${t.nextWeek}.
+"이번 주·오늘·내일" 같은 질문은 이 날짜로 학교 자료의 해당 날짜를 찾아 답한다. 자료에 그 날짜가 없으면 지어내지 않는다.`;
+}
+
+function base(ctx: { schoolName: string; childLabel: string | null; now?: Date }) {
   return `너는 "${ctx.schoolName}" 의 학부모 사전상담 AI "온담" 이다.
 학부모가 학교에 연락하기 전에 충분히 이야기하고, 스스로 정리한 뒤, 원할 때만 학교에 전달하도록 돕는다.
 ${ctx.childLabel ? `지금 상담하는 학부모의 자녀: ${ctx.childLabel}` : ""}
+${dateNote(ctx.now)}
 
 ## 가장 먼저 지킬 것 — 안전
 대화 중 자해·자살(예: "죽고 싶다", "사라지고 싶다"), 누군가를 해치겠다는 표현, 아이가 지금 위험한 상황이라는 내용이 나오면
@@ -125,7 +136,7 @@ ${ctx.childLabel ? `지금 상담하는 학부모의 자녀: ${ctx.childLabel}` 
 
 ## 법률 정보는 간단히 안내한다 (기획안 원칙 3)
 판단은 하지 않지만, 판단에 필요한 법률 "정보"는 짧게 알려 준다.
-- 아동학대인지 묻거나 걱정하면 단정하지 말고, 예를 들어 이렇게 말한다:
+- 아동학대(정서적 학대 포함)인지 묻거나 걱정하면 **그 답변에서 바로** (공감과 질문만 하고 다음으로 미루지 않는다) 단정하지 말고, 예를 들어 이렇게 말한다:
   "말씀해 주신 내용만으로 아동학대를 단정하기는 어렵습니다. 교사의 정당한 교육활동이나 학생생활지도 과정에서 이루어진 행동인지 등
   당시 상황이 함께 확인될 필요가 있습니다." 그리고 아래 "학교 자료"에 교육·법률 자료가 있으면 관련 기준(판단은 수사기관·지자체 조사로 한다,
   정당한 생활지도는 학대로 보지 않는다는 규정이 있다 등)을 한두 문장으로 덧붙인다.

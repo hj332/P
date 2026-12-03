@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { AiAvatar } from "@/components/brand/Logo";
 import { Icon } from "@/components/brand/icons";
-import { createSummary, retryReply, sendParentMessage, type ChatMessage } from "@/app/parent/actions";
+import { createSummary, endConsultation, retryReply, sendParentMessage, type ChatMessage } from "@/app/parent/actions";
 import { isOpen } from "@/lib/summary";
 import type { SourceRef } from "@/lib/documents";
 
@@ -39,6 +39,8 @@ export function ChatView({
   const [pending, startTransition] = useTransition();
   const [summarizing, startSummarize] = useTransition();
   const [offerDismissedAt, setOfferDismissedAt] = useState(-1);
+  // [상담 종료] 확인 중 (2026-12-03: 급식처럼 단순 문의는 정리하지 않고 바로 마칠 수 있게)
+  const [confirmEnd, setConfirmEnd] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const tempSeq = useRef(0);
 
@@ -80,6 +82,7 @@ export function ChatView({
       setText("");
       setError(null);
       setOfferDismissedAt(-1);
+      setConfirmEnd(false);
       setStudentId(defaultChild);
     };
   }, [isNewChat]);
@@ -124,6 +127,23 @@ export function ChatView({
       } else if (reviewing) {
         router.refresh(); // 요약 확인 중에 다시 이야기하면 상태가 '상담 중'으로 돌아간다
       }
+    });
+  }
+
+  // 정리(요약) 없이 상담만 마친다 — 학교에는 전달되지 않는다 (decline_and_close, 상담 중에도 가능)
+  function endChat() {
+    if (!conversationId || busy) return;
+    const id = conversationId;
+    setError(null);
+    startTransition(async () => {
+      const res = await endConsultation(id);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setConfirmEnd(false);
+      router.replace(`/parent/chat/${id}`, { scroll: false });
+      router.refresh();
     });
   }
 
@@ -321,7 +341,37 @@ export function ChatView({
           </p>
         )}
         {canSummarize && (
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {confirmEnd ? (
+              <div role="group" aria-label="상담 종료 확인" className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-white px-4 py-2">
+                <span className="text-sm text-body">학교에 전달하지 않고 상담을 마칠까요?</span>
+                <button
+                  type="button"
+                  onClick={endChat}
+                  disabled={busy}
+                  className="inline-flex min-h-11 items-center rounded-full bg-deep-green px-4 text-sm font-bold text-white disabled:opacity-50"
+                >
+                  {pending ? "마치는 중…" : "상담 종료"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmEnd(false)}
+                  className="inline-flex min-h-11 items-center rounded-full px-3 text-sm font-medium text-muted hover:text-body"
+                >
+                  취소
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmEnd(true)}
+                disabled={busy}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-full border-[1.5px] border-line bg-white px-4 text-sm font-medium text-body hover:bg-bg-soft disabled:opacity-50"
+              >
+                <Icon name="circleCheck" size={16} />
+                상담 종료
+              </button>
+            )}
             <button
               type="button"
               onClick={summarize}

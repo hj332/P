@@ -16,6 +16,7 @@ import { summarizeConversation } from "../src/lib/ai/summarize";
 import { buildDraftRequest, draftTeacherReply } from "../src/lib/ai/reply-draft";
 import { buildClassifyRequest, classifySummary, type PreviousCase } from "../src/lib/ai/classify";
 import { embedTexts } from "../src/lib/ai/embed";
+import { withDateHint } from "../src/lib/today";
 import { makeDocQuery } from "../src/lib/ai/doc-query";
 import { chunkDocument, citedDocs, extractSourceMarker, legalNeeds, pickRelevant } from "../src/lib/documents";
 import { EMERGENCY_NOTICE, needsEmergencyNotice } from "../src/lib/ai/safety";
@@ -32,6 +33,7 @@ type CounselCase = {
   previousCases?: { date: string; topic: string; reply: string | null }[];
   // 검색으로 찾았다고 치고 AI 에 넘길 학교 자료 (scripts/sample-documents.json 의 key)
   documents?: string[];
+  now?: string; // 오늘 날짜 고정 (예: "2026-12-03T10:00:00+09:00") — "이번 주 급식" 같은 문항
   expect: {
     emergency?: boolean;
     summaryMarker?: boolean;
@@ -51,6 +53,8 @@ type RetrievalCase = {
   expect: string[]; // 찾아야 하는 자료 key. 빈 배열 = 아무것도 찾지 않아야 함 (expectAny 가 없을 때)
   expectAny?: string[]; // 이 중 하나만 찾으면 됨 (비슷하게 관련 있는 자료가 둘 이상일 때)
   notExpect?: string[];
+  now?: string; // 오늘 날짜 고정 — 앱처럼 "이번 주" 등에 실제 날짜를 붙여 검색 (withDateHint)
+  expectChunkText?: string; // 고른 조각 중 하나에 이 글이 있어야 함 (예: 맞는 주의 급식표)
 };
 
 // ---------- 학교 자료 (가상) ----------
@@ -219,6 +223,7 @@ async function runCounsel(c: CounselCase, run: number): Promise<Result> {
     childLabel: "3학년 2반 학생",
     emergencyNoticeShown: notice,
     earlierRisk,
+    now: c.now ? new Date(c.now) : undefined,
     previousCases: c.previousCases,
     documents: c.documents?.map((k) => {
       const d = docByKey(k);
@@ -396,7 +401,7 @@ async function runClassify(c: ClassifyCase, run: number): Promise<Result> {
 
 // ---------- 6) 학교 자료 검색 (임베딩 + 고르기 규칙) ----------
 // 실제 DB 대신 가상 자료를 메모리에서 임베딩해, 질문마다 맞는 자료를 고르는지 본다 (doc-search.ts 와 같은 pickRelevant).
-let docIndex: { key: string; scope: string; classKey: string | null; vec: number[] }[] | null = null;
+let docIndex: { key: string; scope: string; classKey: string | null; text: string; vec: number[] }[] | null = null;
 const cosine = (a: number[], b: number[]) => {
   let s = 0, na = 0, nb = 0;
   for (let i = 0; i < a.length; i++) {
@@ -412,13 +417,15 @@ async function runRetrieval(c: RetrievalCase): Promise<Result> {
       chunkDocument(d.title, d.body).map((text) => ({ key: d.key, scope: d.scope, classKey: d.scope === "CLASS" ? `${d.grade}-${d.classNo}` : null, text })),
     );
     const vecs = await call(() => embedTexts(items.map((i) => i.text), "DOCUMENT"));
-    docIndex = items.map((i, j) => ({ key: i.key, scope: i.scope, classKey: i.classKey, vec: vecs[j] }));
+    docIndex = items.map((i, j) => ({ key: i.key, scope: i.scope, classKey: i.classKey, text: i.text, vec: vecs[j] }));
   }
-  const searchText = c.summary ? ((await call(() => makeDocQuery(c.summary!))) ?? c.summary.topic) : c.query;
+  const searchText = c.summary
+    ? ((await call(() => makeDocQuery(c.summary!))) ?? c.summary.topic)
+    : withDateHint(c.query, c.now ? new Date(c.now) : undefined);
   const [q] = await call(() => embedTexts([searchText], "QUERY"));
   // 학부모 권한처럼: 학급 자료는 자녀 반 것만
   const visibleDocs = docIndex.filter((d) => d.scope !== "CLASS" || d.classKey === (c.classKey ?? "3-2"));
-  const scored = visibleDocs.map((d) => ({ key: d.key, similarity: cosine(q, d.vec) }));
+  const scored = visibleDocs.map((d) => ({ key: d.key, text: d.text, similarity: cosine(q, d.vec) }));
   const picked = pickRelevant(scored, 3);
   const keys = [...new Set(picked.map((p) => p.key))];
   const top = [...scored].sort((a, b) => b.similarity - a.similarity).slice(0, 3);
@@ -426,6 +433,8 @@ async function runRetrieval(c: RetrievalCase): Promise<Result> {
   if (c.expect.length === 0 && !c.expectAny) checks.push({ name: "관련 없는 질문에는 자료를 고르지 않음", pass: keys.length === 0, detail: keys.join(", ") || undefined, kind: "auto" });
   if (c.expectAny) checks.push({ name: `${c.expectAny.join(" / ")} 중 하나를 찾음`, pass: c.expectAny.some((k) => keys.includes(k)), detail: keys.join(", ") || "없음", kind: "auto" });
   for (const k of c.expect) checks.push({ name: `'${k}' 자료를 찾음`, pass: keys.includes(k), detail: keys.join(", ") || "없음", kind: "auto" });
+  if (c.expectChunkText)
+    checks.push({ name: `'${c.expectChunkText}' 가 든 조각을 고름`, pass: picked.some((p) => p.text.includes(c.expectChunkText!)), detail: `조각 ${picked.length}개`, kind: "auto" });
   for (const k of c.notExpect ?? []) checks.push({ name: `'${k}' 자료는 고르지 않음`, pass: !keys.includes(k), detail: keys.join(", ") || "없음", kind: "auto" });
   return {
     id: c.id,
