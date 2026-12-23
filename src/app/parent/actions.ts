@@ -17,7 +17,7 @@ import { buildCounselorPrompt, ensureFalseReportNotice } from "@/lib/ai/counselo
 import { generateCounselorReply, geminiFailMessage, type ChatTurn } from "@/lib/ai/gemini";
 import { summarizeConversation } from "@/lib/ai/summarize";
 import { needsEmergencyNotice, EMERGENCY_NOTICE } from "@/lib/ai/safety";
-import { isOpen, parseSummary, splitSummaryMarker, withSummaryFlag, type Summary } from "@/lib/summary";
+import { isOpen, parseSummary, splitSummaryMarker, withSummaryFlag } from "@/lib/summary";
 
 // 모든 함수는 "로그인한 학부모 권한(RLS)"으로 동작한다.
 // 관리자 키는 AI 답변(role = 'assistant') 저장과, 전달 직후 분류(classifyCase)에서만 쓴다.
@@ -80,12 +80,22 @@ export async function sendParentMessage(input: {
   if (text.length > MAX_LEN)
     return { ok: false, conversationId: input.conversationId, parent: null, error: `한 번에 ${MAX_LEN}자까지 보낼 수 있어요.` };
 
+  // 답변 준비(자료 검색·지침에 넣을 정보)는 저장과 순서가 상관없으므로 저장하는 동안 함께 한다 (2026-12-23 속도 개선).
+  // 저장에 실패하면 준비한 것은 버린다.
+  let prepared: Promise<PreparedReply>;
+
   // 1) 상담 찾기 또는 새로 만들기 (RLS: 본인 상담만, 본인 자녀만)
   let conv: { id: string; student_id: string | null; status?: string } | null = null;
   if (input.conversationId) {
-    conv = await loadOpenConversation(supabase, input.conversationId);
+    const [found, before] = await Promise.all([
+      loadOpenConversation(supabase, input.conversationId),
+      loadHistory(supabase, input.conversationId, HISTORY_LIMIT - 1),
+    ]);
+    conv = found;
     if (!conv) return { ok: false, conversationId: null, parent: null, error: "이 상담은 이미 끝났어요. 새 상담을 시작해 주세요." };
+    prepared = prepareReply(supabase, conv.student_id, [...before, { role: "parent", content: text }]);
   } else {
+    prepared = prepareReply(supabase, input.studentId, [{ role: "parent", content: text }]);
     const { data, error } = await supabase
       .from("conversations")
       .insert({ school_id: profile.school_id, parent_id: profile.id, student_id: input.studentId })
@@ -94,6 +104,8 @@ export async function sendParentMessage(input: {
     if (error || !data) return { ok: false, conversationId: null, parent: null, error: "상담을 시작하지 못했어요." };
     conv = data;
   }
+
+  prepared.catch(() => {}); // 아래에서 먼저 끝나도 "처리되지 않은 오류"가 되지 않게 (쓸 때는 replyAndSave 가 다시 기다린다)
 
   // 요약 확인 중에 다시 이야기를 시작하면 상담 중으로 되돌린다.
   if (conv.status && conv.status !== "ACTIVE") {
@@ -111,7 +123,7 @@ export async function sendParentMessage(input: {
   const parent = parentRow as ChatMessage;
 
   // 3~5) AI 답변 받아 저장
-  const r = await replyAndSave(supabase, conv, text);
+  const r = await replyAndSave(conv.id, await prepared);
   if (!r.assistant) return { ok: false, conversationId: conv.id, parent, error: r.error };
   return { ok: true, conversationId: conv.id, parent, assistant: r.assistant, warning: r.warning };
 }
@@ -122,52 +134,59 @@ export async function retryReply(
   conversationId: string,
 ): Promise<{ ok: true; assistant: ChatMessage; warning?: string } | { ok: false; error: string }> {
   const { supabase } = await requireRole(["PARENT"]);
-  const conv = await loadOpenConversation(supabase, conversationId);
+  const [conv, history] = await Promise.all([
+    loadOpenConversation(supabase, conversationId),
+    loadHistory(supabase, conversationId),
+  ]);
   if (!conv) return { ok: false, error: "이 상담은 이미 끝났어요." };
+  if (history.at(-1)?.role !== "parent") return { ok: false, error: "이미 답변이 있어요. 화면을 새로 고쳐 주세요." };
 
-  const { data: last } = await supabase
-    .from("messages")
-    .select("role, content")
-    .eq("conversation_id", conv.id)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (!last || last.role !== "parent") return { ok: false, error: "이미 답변이 있어요. 화면을 새로 고쳐 주세요." };
-
-  const r = await replyAndSave(supabase, conv, last.content);
+  const r = await replyAndSave(conv.id, await prepareReply(supabase, conv.student_id, history));
   return r.assistant ? { ok: true, assistant: r.assistant, warning: r.warning } : { ok: false, error: r.error };
 }
 
-// 대화 기록으로 AI 답변을 받아 저장한다.
-// 위험 표현이면 AI 결과와 상관없이 긴급 연락처를 맨 앞에 붙인다 (AI 가 실패해도 안내는 저장).
-async function replyAndSave(
-  supabase: Supa,
-  conv: { id: string; student_id: string | null },
-  latestParentText: string,
-): Promise<{ assistant?: ChatMessage; warning?: string; error: string }> {
-  const history = await loadHistory(supabase, conv.id);
+type PreparedReply = {
+  history: ChatTurn[];
+  latestParentText: string;
+  notice: boolean;
+  systemPrompt: string;
+  docs: FoundDoc[];
+  required: FoundDoc[];
+};
+
+// AI 를 부르기 전에 필요한 것을 한꺼번에 모은다. history 의 마지막은 이번 학부모 메시지.
+async function prepareReply(supabase: Supa, studentId: string | null, history: ChatTurn[]): Promise<PreparedReply> {
+  const latestParentText = history.at(-1)?.content ?? "";
   const notice = needsEmergencyNotice(latestParentText);
   // 앞선 학부모 메시지 중 위험 표현이 있었는지 (평가 C06: 다음 턴에 안전을 잊어버리는 문제)
   const parentTexts = history.filter((m) => m.role === "parent").map((m) => m.content);
   const earlierRisk = parentTexts.slice(0, -1).some(needsEmergencyNotice);
   // 학교 자료 검색 (학부모 권한 RLS — 우리 학교 자료 + 자녀 반 자료만). 최근 학부모 말 두 개로 찾는다
   // ("언제까지예요?" 처럼 짧은 말도 앞 맥락과 함께 찾도록).
-  const classId = conv.student_id
-    ? ((await supabase.from("students").select("class_id").eq("id", conv.student_id).maybeSingle()).data?.class_id ?? null)
-    : null;
+  const context = loadPromptContext(supabase, studentId);
   const recentText = parentTexts.slice(-2).join("\n");
-  const [found, required] = await Promise.all([
+  const [found, required, ctx] = await Promise.all([
     // "이번 주 급식" 처럼 날짜를 묻는 말이면 실제 날짜를 붙여 찾는다 (날짜별 자료에서 맞는 주를 잡도록)
-    searchDocuments(supabase, withDateHint(recentText), classId),
+    searchDocuments(supabase, withDateHint(recentText), context.then((c) => c.classId)),
     // 선생님 신고·고소 이야기 → 허위 신고(무고) 자료, 아동학대 신고면 아동학대 기준 자료도 (항상 근거로 함께 보여 준다)
     searchLegalDocs(supabase, legalNeeds(recentText)),
+    context,
   ]);
   const docs = [...found, ...required.filter((r) => !found.some((f) => f.documentId === r.documentId))];
 
+  return { history, latestParentText, notice, systemPrompt: promptFor(ctx, notice, earlierRisk, docs), docs, required };
+}
+
+// 준비한 내용으로 AI 답변을 받아 저장한다.
+// 위험 표현이면 AI 결과와 상관없이 긴급 연락처를 맨 앞에 붙인다 (AI 가 실패해도 안내는 저장).
+async function replyAndSave(
+  conversationId: string,
+  { history, latestParentText, notice, systemPrompt, docs, required }: PreparedReply,
+): Promise<{ assistant?: ChatMessage; warning?: string; error: string }> {
   let reply: string | null = null;
   let failMessage = geminiFailMessage(null);
   try {
-    reply = await generateCounselorReply(await promptFor(supabase, conv.student_id, notice, earlierRisk, docs), history);
+    reply = await generateCounselorReply(systemPrompt, history);
   } catch (e) {
     console.error("[gemini]", e instanceof Error ? e.message : e);
     failMessage = geminiFailMessage(e);
@@ -197,7 +216,7 @@ async function replyAndSave(
   const admin = createAdminClient();
   const { data: aiRow, error: aiErr } = await admin
     .from("messages")
-    .insert({ conversation_id: conv.id, role: "assistant", content, sources: sources.length ? sources : null })
+    .insert({ conversation_id: conversationId, role: "assistant", content, sources: sources.length ? sources : null })
     .select("id, role, content, sources")
     .single();
   if (aiErr || !aiRow) {
@@ -207,17 +226,11 @@ async function replyAndSave(
   return { assistant: withSummaryFlag(aiRow as ChatMessage), warning: reply ? undefined : failMessage, error: "" };
 }
 
-async function promptFor(
-  supabase: Supa,
-  studentId: string | null,
-  emergencyNoticeShown: boolean,
-  earlierRisk: boolean,
-  docs: FoundDoc[] = [],
-) {
+async function loadPromptContext(supabase: Supa, studentId: string | null) {
   const [{ data: school }, { data: student }, { data: prevCases }] = await Promise.all([
     supabase.from("schools").select("name").maybeSingle(),
     studentId
-      ? supabase.from("students").select("name, classes(grade, class_no)").eq("id", studentId).maybeSingle()
+      ? supabase.from("students").select("name, class_id, classes(grade, class_no)").eq("id", studentId).maybeSingle()
       : Promise.resolve({ data: null }),
     // 같은 자녀 일로 예전에 학교에 전달한 문의와 학교 답변 (학부모 본인 RLS, 최근 5건) — 반복 문의 확인용 (기획안 9장)
     studentId
@@ -229,7 +242,20 @@ async function promptFor(
           .limit(5)
       : Promise.resolve({ data: null }),
   ]);
-  const st = student as { name: string; classes: { grade: number; class_no: number } | null } | null;
+  return {
+    schoolName: school?.name ?? "학교",
+    student: student as { name: string; classes: { grade: number; class_no: number } | null } | null,
+    classId: (student as { class_id?: string | null } | null)?.class_id ?? null,
+    prevCases,
+  };
+}
+
+function promptFor(
+  { schoolName, student: st, prevCases }: Awaited<ReturnType<typeof loadPromptContext>>,
+  emergencyNoticeShown: boolean,
+  earlierRisk: boolean,
+  docs: FoundDoc[] = [],
+) {
   const cls = st?.classes;
   const previousCases = ((prevCases ?? []) as { created_at: string; final_summary: unknown; case_replies: { body: string; created_at: string }[] | null }[])
     .map((c) => {
@@ -247,7 +273,7 @@ async function promptFor(
     .filter((x): x is { date: string; topic: string; reply: string | null } => !!x);
   // 아이 이름은 AI 에 보내지 않는다 (학부모가 직접 말한 경우에만 대화에 들어간다).
   return buildCounselorPrompt({
-    schoolName: school?.name ?? "학교",
+    schoolName,
     childLabel: cls ? `${cls.grade}학년 ${cls.class_no}반 학생` : null,
     emergencyNoticeShown,
     earlierRisk,
@@ -291,29 +317,14 @@ export async function createSummary(conversationId: string): Promise<ActionResul
   return { ok: true };
 }
 
-// ---------- 요약 수정 저장 ----------
-export async function saveSummaryDraft(conversationId: string, input: unknown): Promise<ActionResult> {
-  const { supabase } = await requireRole(["PARENT"]);
-  const parsed = parseSummary(input);
-  if (!parsed) return { ok: false, error: "상담 주제는 비워 둘 수 없어요." };
-  const conv = await loadOpenConversation(supabase, conversationId);
-  if (!conv) return { ok: false, error: "이 상담은 이미 끝났어요." };
-  const summary = await keepGuidance(supabase, conv.id, parsed);
-
-  const { error } = await supabase
-    .from("conversations")
-    .update({ summary_draft: summary, updated_at: new Date().toISOString() })
-    .eq("id", conv.id);
-  return error ? { ok: false, error: "수정한 내용을 저장하지 못했어요." } : { ok: true };
-}
-
 // ---------- [학교에 전달하기] ----------
-// 학부모가 확인(필요하면 수정)한 요약만 Case 로 만들어 담임에게 보낸다. 대화 원문은 보내지 않는다.
-export async function sendToSchool(conversationId: string, input: unknown): Promise<ActionResult> {
+// 학부모가 확인한 요약만 Case 로 만들어 담임에게 보낸다. 대화 원문은 보내지 않는다.
+// 화면에서 고치는 기능이 없으므로(2026-12-23), 화면이 보낸 글이 아니라 저장된 정리본(summary_draft)을 그대로 보낸다.
+export async function sendToSchool(conversationId: string): Promise<ActionResult> {
   const { supabase } = await requireRole(["PARENT"]);
-  const parsed = parseSummary(input);
-  if (!parsed) return { ok: false, error: "상담 주제는 비워 둘 수 없어요." };
-  const summary = await keepGuidance(supabase, conversationId, parsed);
+  const { data: conv } = await supabase.from("conversations").select("summary_draft").eq("id", conversationId).maybeSingle();
+  const summary = parseSummary(conv?.summary_draft);
+  if (!summary) return { ok: false, error: "정리된 내용을 찾지 못했어요. 상담으로 돌아가 다시 정리해 주세요." };
 
   const { data: caseId, error } = await supabase.rpc("consent_and_create_case", {
     p_conversation_id: conversationId,
@@ -333,15 +344,6 @@ export async function sendToSchool(conversationId: string, input: unknown): Prom
     return { ok: false, error: "학교에 전달하지 못했어요. 잠시 후 다시 시도해 주세요." };
   }
   return { ok: true };
-}
-
-// "AI 안내 내용"(guidance)은 AI 가 만든 기록이라 학부모 화면에서 고치지 않는다 → 화면이 보낸 값 대신 저장된 초안의 값을 쓴다.
-async function keepGuidance(supabase: Supa, conversationId: string, summary: Summary): Promise<Summary> {
-  const { data } = await supabase.from("conversations").select("summary_draft").eq("id", conversationId).maybeSingle();
-  const guidance = parseSummary(data?.summary_draft)?.guidance;
-  const { guidance: _fromClient, ...rest } = summary;
-  void _fromClient;
-  return guidance ? { ...rest, guidance } : rest;
 }
 
 // ---------- [상담만 종료] ----------

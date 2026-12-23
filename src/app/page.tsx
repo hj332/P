@@ -587,7 +587,7 @@ async function unreadReplies() {
 const WELCOME: Record<string, { desc: string; button: string; href?: string }> = {
   PARENT: { desc: "궁금하거나 걱정되는 일을 편하게 이야기해 주세요. 내가 확인한 내용만 학교에 전달돼요.", button: "새 상담 시작하기", href: "/parent/chat" },
   TEACHER: { desc: "학부모가 전달에 동의한 문의를 정리된 요약으로 확인할 수 있어요.", button: "업무함으로 가기" },
-  MANAGER: { desc: "민원대응팀에 공유·이관된 문의를 확인할 수 있어요.", button: "공유받은 문의 보기" },
+  MANAGER: { desc: "민원대응팀에 공유·이관된 문의와 학교 익명 통계를 확인할 수 있어요.", button: "공유받은 문의 보기" },
   ADMIN: { desc: "공유받은 문의와 학교 익명 통계를 확인할 수 있어요.", button: "관리자 화면으로 가기" },
 };
 

@@ -71,6 +71,9 @@ begin
   if to_regprocedure('public.transfer_case(uuid,text)') is null then
     raise exception '0012_complaint_team.sql 이 아직 실행되지 않았습니다.';
   end if;
+  if to_regprocedure('public.school_trend(integer)') is null then
+    raise exception '0015_stats_dashboard.sql 이 아직 실행되지 않았습니다.';
+  end if;
   if to_regprocedure('public.auto_share_admin(uuid)') is null then
     raise exception '0013_level3_admin_auto_share.sql 이 아직 실행되지 않았습니다.';
   end if;
@@ -724,6 +727,12 @@ begin
     exception when others then
       r := r || jsonb_build_object('t','학부모A: 학교 통계 보기','want','막힘','got','막힘','d',sqlerrm);
     end;
+    begin
+      perform public.school_trend(8);
+      r := r || jsonb_build_object('t','학부모A: 주별 추이 통계 보기','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','학부모A: 주별 추이 통계 보기','want','막힘','got','막힘','d',sqlerrm);
+    end;
 
     reset role; perform pg_temp.login(v_t1);
     select count(*) into n from public.risk_assessments where case_id in (v_case, v_case2);
@@ -737,15 +746,21 @@ begin
     end;
     begin
       perform public.school_stats();
-      r := r || jsonb_build_object('t','담임1: 학교 통계 보기 (교장·교감만)','want','막힘','got','통과됨');
+      r := r || jsonb_build_object('t','담임1: 학교 통계 보기 (교장·교감·민원대응팀만)','want','막힘','got','통과됨');
     exception when others then
-      r := r || jsonb_build_object('t','담임1: 학교 통계 보기 (교장·교감만)','want','막힘','got','막힘','d',sqlerrm);
+      r := r || jsonb_build_object('t','담임1: 학교 통계 보기 (교장·교감·민원대응팀만)','want','막힘','got','막힘','d',sqlerrm);
     end;
     begin
       perform public.school_stats(now() - interval '30 days', now());
-      r := r || jsonb_build_object('t','담임1: 기간을 정한 학교 통계 보기 (교장·교감만)','want','막힘','got','통과됨');
+      r := r || jsonb_build_object('t','담임1: 기간을 정한 학교 통계 보기 (교장·교감·민원대응팀만)','want','막힘','got','통과됨');
     exception when others then
-      r := r || jsonb_build_object('t','담임1: 기간을 정한 학교 통계 보기 (교장·교감만)','want','막힘','got','막힘','d',sqlerrm);
+      r := r || jsonb_build_object('t','담임1: 기간을 정한 학교 통계 보기 (교장·교감·민원대응팀만)','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    begin
+      perform public.school_trend(8);
+      r := r || jsonb_build_object('t','담임1: 주별 추이 통계 보기 (교장·교감·민원대응팀만)','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 주별 추이 통계 보기 (교장·교감·민원대응팀만)','want','막힘','got','막힘','d',sqlerrm);
     end;
     begin
       update public.risk_assessments set subject = 'OTHER' where case_id = v_case2;
@@ -776,9 +791,26 @@ begin
     r := r || jsonb_build_object('t','민원대응팀: 공유받은 문의의 AI 분류는 보임','want','1','got',n::text);
     begin
       perform public.school_stats();
-      r := r || jsonb_build_object('t','민원대응팀: 학교 통계 보기 (교장·교감만)','want','막힘','got','통과됨');
+      r := r || jsonb_build_object('t','민원대응팀: 학교 통계 보기 (0014)','want','성공','got','성공');
     exception when others then
-      r := r || jsonb_build_object('t','민원대응팀: 학교 통계 보기 (교장·교감만)','want','막힘','got','막힘','d',sqlerrm);
+      r := r || jsonb_build_object('t','민원대응팀: 학교 통계 보기 (0014)','want','성공','got','실패','d',sqlerrm);
+    end;
+
+    -- 0015: 새 통계 항목 (민원대응팀)
+    declare
+      s jsonb; tr jsonb;
+    begin
+      s := public.school_stats() -> 'all'; tr := public.school_trend(8);
+      r := r || jsonb_build_object('t','민원대응팀: 처리 단계 합 = Level 2 + Level 3','want',((s->>'level2')::int + (s->>'level3')::int)::text,
+        'got',((s#>>'{stages,unopened}')::int + (s#>>'{stages,reviewing}')::int + (s#>>'{stages,replied}')::int)::text);
+      r := r || jsonb_build_object('t','민원대응팀: 답변까지 걸린 날 합 = 답변한 Level 2·3','want',s#>>'{stages,replied}',
+        'got',((s#>>'{replyDays,d0}')::int + (s#>>'{replyDays,d1}')::int + (s#>>'{replyDays,d3}')::int + (s#>>'{replyDays,d7}')::int)::text);
+      r := r || jsonb_build_object('t','민원대응팀: 기한 칸 합 = 답변 전 Level 2·3 (전체 기간)','want',((s#>>'{stages,unopened}')::int + (s#>>'{stages,reviewing}')::int)::text,
+        'got',((s#>>'{now,overdue}')::int + (s#>>'{now,soon}')::int + (s#>>'{now,later}')::int)::text);
+      r := r || jsonb_build_object('t','민원대응팀: 주별 추이 8주','want','8','got',jsonb_array_length(tr -> 'all')::text);
+      r := r || jsonb_build_object('t','민원대응팀: 이번 주 추이에 테스트 문의가 들어 있음 (3건 이상)','want','true','got',((tr #>> '{all,7,sent}')::int >= 3)::text);
+    exception when others then
+      r := r || jsonb_build_object('t','민원대응팀: 새 통계 항목 (0015)','want','성공','got','실패','d',sqlerrm);
     end;
 
     -- =========== 0007: 교장·교감 메모 · 학년별 통계 ===========

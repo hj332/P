@@ -21,6 +21,9 @@ const MODELS = ENV_MODELS.length ? ENV_MODELS : DEFAULT_MODELS;
 // 앞쪽 모델은 짧게 기다리고 넘어가고, 마지막 모델만 길게 기다린다.
 const FIRST_TRY_TIMEOUT_MS = 20_000;
 const LAST_TRY_TIMEOUT_MS = 25_000;
+// 학부모 채팅: 보통 1~3초면 답이 온다. 5초가 지나도 없으면 기다리던 것은 그대로 두고 하나를 더 보내 먼저 오는 답을 쓴다
+// (붐빌 때 20초를 꽉 채워 기다리지 않게 — 2026-12-23).
+const CHAT_HEDGE_MS = 5_000;
 
 let client: GoogleGenAI | null = null;
 function getClient() {
@@ -46,6 +49,8 @@ type GenerateOptions = {
   maxOutputTokens?: number;
   // 주면 JSON 으로만 답하게 한다 (요약 등)
   jsonSchema?: Schema;
+  // 주면, 이 시간 안에 답이 없을 때 다음 모델도 함께 불러 먼저 온 답을 쓴다
+  hedgeAfterMs?: number;
 };
 
 export async function generateText(opts: GenerateOptions): Promise<string> {
@@ -55,8 +60,9 @@ export async function generateText(opts: GenerateOptions): Promise<string> {
     parts: [{ text: m.content }],
   }));
 
-  let last: GeminiError = new GeminiError("OTHER", "no model tried");
-  for (const [i, model] of MODELS.entries()) {
+  // 모델 하나로 한 번 시도한다
+  async function attempt(i: number, signal: AbortSignal): Promise<string> {
+    const model = MODELS[i];
     const timeout = i === MODELS.length - 1 ? LAST_TRY_TIMEOUT_MS : FIRST_TRY_TIMEOUT_MS;
     try {
       const res = await ai.models.generateContent({
@@ -66,28 +72,69 @@ export async function generateText(opts: GenerateOptions): Promise<string> {
           systemInstruction: opts.systemPrompt,
           temperature: opts.temperature ?? 0.6,
           maxOutputTokens: opts.maxOutputTokens ?? 2048,
-          abortSignal: AbortSignal.timeout(timeout),
+          abortSignal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
           ...(opts.jsonSchema ? { responseMimeType: "application/json", responseSchema: opts.jsonSchema } : {}),
         },
       });
       const text = res.text?.trim();
       if (text) return text;
       const reason = res.promptFeedback?.blockReason ?? res.candidates?.[0]?.finishReason;
-      // 안전 필터로 막힌 것은 다른 모델로 넘겨도 같으므로 바로 끝낸다.
-      if (res.promptFeedback?.blockReason) throw new GeminiError("BLOCKED", String(reason));
-      last = new GeminiError("EMPTY", `${model}: ${reason ?? ""}`);
+      throw new GeminiError(res.promptFeedback?.blockReason ? "BLOCKED" : "EMPTY", `${model}: ${reason ?? ""}`);
     } catch (e) {
-      if (e instanceof GeminiError && e.kind === "BLOCKED") throw e;
-      last = classify(model, e);
-      console.warn(`[gemini] ${model} 실패 → 다음 모델`, last.message.slice(0, 200));
+      throw classify(model, e);
     }
   }
-  throw last;
+
+  return firstAnswer(MODELS.length, attempt, opts.hedgeAfterMs);
+}
+
+// 0번부터 차례로 시도해 처음 성공한 답을 돌려준다. 실패하면 바로 다음 것을 시작하고,
+// hedgeAfterMs 를 주면 그 시간 동안 답이 없을 때도 다음 것을 함께 시작한다. 남은 요청은 끊는다.
+export function firstAnswer(
+  count: number,
+  attempt: (i: number, signal: AbortSignal) => Promise<string>,
+  hedgeAfterMs?: number,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const stop = new AbortController();
+    let next = 0;
+    let running = 0;
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (settle: () => void) => {
+      done = true;
+      clearTimeout(timer);
+      settle();
+      stop.abort();
+    };
+    const start = () => {
+      clearTimeout(timer);
+      const i = next++;
+      running++;
+      if (hedgeAfterMs && next < count) timer = setTimeout(start, hedgeAfterMs);
+      attempt(i, stop.signal).then(
+        (text) => {
+          if (!done) finish(() => resolve(text));
+        },
+        (e) => {
+          running--;
+          if (done) return;
+          // 안전 필터로 막힌 것은 다른 모델로 넘겨도 같으므로 바로 끝낸다.
+          if (e instanceof GeminiError && e.kind === "BLOCKED") return finish(() => reject(e));
+          console.warn(`[gemini] ${i + 1}번째 시도 실패`, e instanceof Error ? e.message.slice(0, 200) : e);
+          if (next < count) start();
+          else if (running === 0) finish(() => reject(e));
+        },
+      );
+    };
+    start();
+  });
 }
 
 // 학부모 상담 답변
 export async function generateCounselorReply(systemPrompt: string, history: ChatTurn[]) {
-  return fixHonorific(await generateText({ systemPrompt, history }));
+  return fixHonorific(await generateText({ systemPrompt, history, hedgeAfterMs: CHAT_HEDGE_MS }));
 }
 
 // 지침으로 막아도 가끔 "어머님/아버님"이라고 부른다 (평가 C27, 2026-11-28) → 성별을 짐작하지 않게 "학부모님"으로 바꾼다.

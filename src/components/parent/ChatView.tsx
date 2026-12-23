@@ -9,7 +9,7 @@ import { createSummary, endConsultation, retryReply, sendParentMessage, type Cha
 import { isOpen } from "@/lib/summary";
 import type { SourceRef } from "@/lib/documents";
 
-const QUICK_STARTS = ["학교생활 정보가 궁금해요", "아이와 관련해 담임선생님께 상담을 요청하고 싶어요"];
+const QUICK_STARTS = ["학교생활에 대해 궁금한 점이 있어요", "아이 일로 상담하고 싶어요"];
 
 // 학부모 AI 상담 채팅 (design/screens/ParentChat.html 가운데 영역)
 export function ChatView({
@@ -231,7 +231,8 @@ export function ChatView({
           ),
         )}
 
-        {pending && (
+        {/* 답변이 이미 보이면 점을 숨긴다 (주소·목록을 맞추는 동안에도 pending 이라, 답변 아래에 1초쯤 더 남아 있었다) */}
+        {pending && last?.role === "parent" && (
           <div className="flex flex-wrap items-center gap-3 self-start sm:ml-16">
             <div aria-label="AI가 입력 중" className="flex gap-1.5 rounded-[18px] bg-[#EEF4EA] px-[18px] py-3.5">
               {[0, 1, 2].map((i) => (

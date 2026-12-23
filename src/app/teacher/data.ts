@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth";
 import { splitArchived, type CaseReply, type NoteTarget, type ShareNote } from "@/lib/cases";
 import { parseSummary, type Summary } from "@/lib/summary";
 import { parseRisk, type Risk } from "@/lib/risk";
-import type { PeriodStats, SchoolStatsData } from "@/components/admin/SchoolStats";
+import type { SchoolStatsData, StatsBundle, TrendData } from "@/lib/school-stats";
 import { monthRange, statPeriods } from "@/lib/stat-periods";
 
 // 교사 업무함·관리자 목록 데이터. 로그인한 사람의 권한(RLS)으로 읽으므로
@@ -86,10 +86,10 @@ export async function getTeacherInbox() {
 export async function getAdminCases({ withStats = true }: { withStats?: boolean } = {}) {
   const { supabase, profile } = await requireRole(["ADMIN", "MANAGER"]);
   const now = Date.now(); // requireRole() 이 connection() 으로 요청 시점 렌더링을 보장한다
-  // 학교 익명 통계는 교장·교감만 (DB 함수가 다시 확인한다) — 기간별(이번 주/이번 달/이번 학기/전체)로 한 번에 불러 둔다
+  // 학교 익명 통계는 교장·교감·민원대응팀 (0014, DB 함수가 다시 확인한다. 0014 전 DB 면 민원대응팀은 통계 없이 목록만) — 기간별(이번 주/이번 달/이번 학기/전체)로 한 번에 불러 둔다
   const [cases, stats] = await Promise.all([
     loadCases(supabase, { orderBy: "escalated_at" }),
-    withStats && profile.role === "ADMIN" ? loadPeriodStats(supabase, now) : Promise.resolve(null),
+    withStats ? loadPeriodStats(supabase, now) : Promise.resolve(null),
   ]);
   const { active, archived } = splitArchived(cases, now);
   return { profile, cases: active, archived, stats };
@@ -105,20 +105,27 @@ export async function loadSchoolStats(supabase: Supa, from: string | null, to: s
   return data as SchoolStatsData;
 }
 
-async function loadPeriodStats(supabase: Supa, now: number): Promise<PeriodStats[] | null> {
+async function loadPeriodStats(supabase: Supa, now: number): Promise<StatsBundle | null> {
   const periods = statPeriods(now);
-  const all = await Promise.all(periods.map((p) => loadSchoolStats(supabase, p.from, p.to)));
+  const [all, before, trend] = await Promise.all([
+    Promise.all(periods.map((p) => loadSchoolStats(supabase, p.from, p.to))),
+    Promise.all(periods.map((p) => (p.prev ? loadSchoolStats(supabase, p.prev.from, p.prev.to) : null))),
+    supabase.rpc("school_trend", { p_weeks: 8 }), // 0015 전 DB 면 오류 → 추이 칸만 숨긴다
+  ]);
   if (all.every((s) => !s)) {
     // 0010 을 아직 실행하지 않은 DB: 예전 함수(인자 없음)로 전체 기간만
     const { data } = await supabase.rpc("school_stats");
-    return data ? [{ ...periods[3], stats: data as SchoolStatsData }] : null;
+    return data ? { periods: [{ ...periods[3], stats: data as SchoolStatsData, before: null }], trend: null } : null;
   }
-  return periods.flatMap((p, i) => (all[i] ? [{ ...p, stats: all[i]! }] : []));
+  return {
+    periods: periods.flatMap((p, i) => (all[i] ? [{ ...p, stats: all[i]!, before: before[i] }] : [])),
+    trend: trend.error ? null : (trend.data as TrendData),
+  };
 }
 
-// 월간 보고서 (교장·교감만) — "2026-11" 같은 달. 그 달 1일 ~ 다음 달 1일 (KST)
+// 월간 보고서 (교장·교감·민원대응팀) — "2026-11" 같은 달. 그 달 1일 ~ 다음 달 1일 (KST)
 export async function getMonthlyReport(month: string | undefined) {
-  const { supabase, profile } = await requireRole(["ADMIN"]);
+  const { supabase, profile } = await requireRole(["ADMIN", "MANAGER"]);
   const now = Date.now(); // requireRole() 이 connection() 으로 요청 시점 렌더링을 보장한다
   const r = monthRange(month, now);
   const [stats, school] = await Promise.all([

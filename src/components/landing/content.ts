@@ -23,14 +23,14 @@ export const WHY_CARDS: { icon: IconName; title: string; lines: string[] }[] = [
 ];
 
 export const OLD_FLOW = ["학부모 문의 작성", "곧바로 학교에 접수", "교사가 처음부터 응대"];
-export const ONDAM_FLOW = ["AI와 충분히 상담", "요약 직접 확인·수정", "전달 여부를 내가 선택"];
+export const ONDAM_FLOW = ["AI와 충분히 상담", "요약 직접 확인", "전달 여부를 내가 선택"];
 
 export const STEPS: { icon: IconName; title: string; desc: string }[] = [
   { icon: "heart", title: "공감", desc: "걱정·속상함·불안을 먼저 인정하고 충분히 들어요." },
   { icon: "search", title: "탐색", desc: "무슨 일이 있었는지 필요한 만큼만 차분히 여쭤봐요." },
   { icon: "fileText", title: "정리", desc: "사실 · 해석 · 요구사항을 나누어 정리해요." },
   { icon: "book", title: "안내", desc: "학교 규정과 교육·법률 기준을 근거와 함께 알려드려요." },
-  { icon: "circleCheck", title: "확인 · 선택", desc: "학부모님이 요약을 직접 확인·수정하고 전달 여부를 정해요." },
+  { icon: "circleCheck", title: "확인 · 선택", desc: "학부모님이 요약을 직접 확인하고 전달 여부를 정해요." },
 ];
 
 export const DEMO_CHAT: { role: "parent" | "ai"; text: string }[] = [

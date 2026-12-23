@@ -1,19 +1,13 @@
-import { Suspense } from "react";
 import { GREETING } from "@/lib/ai/counselor-prompt";
 import { ChatView } from "@/components/parent/ChatView";
 import { ParentShell, ProgressPanel } from "@/components/parent/ParentShell";
 import { getParentContext } from "../data";
 
-// 새 상담. 첫 메시지를 보내는 순간 상담(conversation)이 만들어진다.
-export default function Page() {
-  return (
-    <Suspense fallback={<p className="p-6 text-muted">불러오는 중…</p>}>
-      <NewChat />
-    </Suspense>
-  );
-}
+// 다음 화면이 준비될 때까지 지금 화면을 그대로 둔다 (./layout.tsx 설명 참고)
+export const instant = false;
 
-async function NewChat() {
+// 새 상담. 첫 메시지를 보내는 순간 상담(conversation)이 만들어진다.
+export default async function Page() {
   const { profile, schoolName, childList, conversations } = await getParentContext();
 
   return (

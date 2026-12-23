@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { Icon } from "@/components/brand/icons";
 import { EmergencyFootnote, ParentShell } from "@/components/parent/ParentShell";
@@ -6,16 +5,11 @@ import { SummaryView } from "@/components/parent/SummaryView";
 import { isOpen, parseSummary } from "@/lib/summary";
 import { getConversation, getParentContext } from "../../../data";
 
-// 상담 내용 정리 → 전달 선택 (design/screens/ParentSummary.html)
-export default function Page(props: PageProps<"/parent/chat/[conversationId]/summary">) {
-  return (
-    <Suspense fallback={<p className="p-6 text-muted">불러오는 중…</p>}>
-      <SummaryPage params={props.params} />
-    </Suspense>
-  );
-}
+// 다음 화면이 준비될 때까지 지금 화면을 그대로 둔다 (../../layout.tsx 설명 참고)
+export const instant = false;
 
-async function SummaryPage({ params }: { params: Promise<{ conversationId: string }> }) {
+// 상담 내용 정리 → 전달 선택 (design/screens/ParentSummary.html)
+export default async function Page({ params }: PageProps<"/parent/chat/[conversationId]/summary">) {
   const { conversationId } = await params;
   const { supabase, profile, schoolName, conversations } = await getParentContext();
   const conv = await getConversation(supabase, conversationId);

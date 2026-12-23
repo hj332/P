@@ -19,12 +19,18 @@ export type FoundDoc = {
 };
 
 // 검색이 실패해도(임베딩 혼잡 등) 상담은 계속되어야 하므로 빈 목록을 돌려준다.
-export async function searchDocuments(supabase: Supa, text: string, classId: string | null, max = 3): Promise<FoundDoc[]> {
+// classId 는 아직 조회 중이어도(Promise) 된다 — 그동안 임베딩을 먼저 시작해 기다리는 시간을 줄인다.
+export async function searchDocuments(
+  supabase: Supa,
+  text: string,
+  classId: string | null | Promise<string | null>,
+  max = 3,
+): Promise<FoundDoc[]> {
   const q = text.trim().slice(0, 2000);
   if (!q) return [];
   try {
-    const [vec] = await embedTexts([q], "QUERY");
-    return pickRelevant(await matchChunks(supabase, vec, classId), max);
+    const [[vec], cls] = await Promise.all([embedTexts([q], "QUERY"), classId]);
+    return pickRelevant(await matchChunks(supabase, vec, cls), max);
   } catch (e) {
     console.error("[doc search]", e instanceof Error ? e.message.slice(0, 160) : e);
     return [];
@@ -39,8 +45,8 @@ export async function searchLegalDocs(supabase: Supa, needs: LegalNeed[]): Promi
   try {
     const vecs = await embedTexts(needs.map((n) => LEGAL_QUERIES[n]), "QUERY");
     const out: FoundDoc[] = [];
-    for (const vec of vecs) {
-      const top = (await matchChunks(supabase, vec, null)).find((r) => r.scope === "LEGAL");
+    for (const rows of await Promise.all(vecs.map((vec) => matchChunks(supabase, vec, null)))) {
+      const top = rows.find((r) => r.scope === "LEGAL");
       if (top && top.similarity >= LEGAL_MIN && !out.some((d) => d.documentId === top.documentId)) out.push(top);
     }
     return out;

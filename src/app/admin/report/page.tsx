@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { StatsBody } from "@/components/admin/SchoolStats";
+import { StatsBody } from "@/components/admin/StatsBody";
 import { PrintButton } from "@/components/admin/PrintButton";
 import { getMonthlyReport } from "../../teacher/data";
 
-// 월간 보고서 (v2 D, AdminDashboard.html "월간 보고서") — 교장·교감(ADMIN)만.
+// 월간 보고서 (v2 D, AdminDashboard.html "월간 보고서") — 교장·교감(ADMIN)·민원대응팀(MANAGER).
 // school_stats(그 달 1일, 다음 달 1일) 결과를 인쇄하기 좋은 한 장으로 보여 준다. 건수만, 개인정보·내용 없음.
 export default function Page({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   return (

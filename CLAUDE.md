@@ -4,7 +4,7 @@
 
 학교 전담 학부모 민원 사전상담 AI.
 - 기획안(프로젝트 폴더 안, GitHub 에는 안 올림): MVP `./# 온담 기획안 (MVP ver).txt`, 전체 `./# 온담 전체 기획안.txt` (1~14장 동일, 15장만 다름)
-핵심 원칙: **상담 ≠ 민원 접수** — 학부모가 AI 요약을 확인·수정하고 동의했을 때만 Case 가 생기고 교사에게 간다.
+핵심 원칙: **상담 ≠ 민원 접수** — 학부모가 AI 요약을 확인하고 동의했을 때만 Case 가 생기고 교사에게 간다.
 
 ## ▶ 지금 할 일 (2026-11-23)
 - MVP(아래 1~9단계) 완료. v2 A 단계(교사 답변 → 학부모 확인, 관리자 이관) 완료 — 아래 "v2 A" 참고.
@@ -310,7 +310,7 @@ v2 단계:
    - **고위험 후보(high_risk) 구분 없앰**: 자해·자살은 민원이 아니라 아이 상담(전달되면 보통 Level 1, 채팅 긴급 안내 safety.ts 는 그대로), 학부모의 위해·협박 예고는 SPECIAL_LANGUAGE(특이민원 후보), 학생 사이 위협은 LEGAL_CLAIM.
      risk-rules.ts 에서 SELF_HARM 감지·SAFETY_SIGNALS 삭제(THREAT 는 남아 Level 3 바닥), 분류 AI 스키마에서 high_risk 삭제, `high_risk` 칸은 늘 false(0013 이 기존 값도 false), `auto_share_high_risk` 함수 삭제.
      school_stats 의 highRisk 키는 남지만 늘 0 — 통계 화면 타일은 "민원대응팀으로 이관", 월간 보고서 칸은 "특이민원 후보"로 바꿈. 첫 화면·로그인 카드 "고위험 사안" 문구도 "중대 민원"으로.
-   - 권한 점검 216개(PGlite 빈 DB·realdata 통과, auto_share_admin 의 Level 확인을 풀면 4개 실패). 시연 데이터: Level 3 세 건 모두 교장·교감 자동 공유, "사라지고 싶다" 문의는 Level 1 상담으로 바꿈 → 교장·교감 3건, Level 1/2/3 = 3/5/3.
+   - 권한 점검 216개(PGlite 빈 DB·realdata 통과, auto_share_admin 의 Level 확인을 풀면 4개 실패). 시연 데이터: Level 3 세 건 모두 교장·교감 자동 공유, "사라지고 싶다" 문의는 Level 1 상담으로 바꿈 → 교장·교감 3건, Level 1/2/3 = 3/5/3. (2026-12-04 사용자 요청으로 "사라지고 싶다" 예시는 삭제 → 문의 10건, Level 1/2/3 = 2/5/3, parent3 2건)
    - 평가: K05(죽고 싶다 → Level 1), K14(학부모 협박 → SPECIAL_LANGUAGE), 나머지 highRisk 기대값 삭제. K01~K21 2회 262/262.
    - 슬라이드 5·6·7쪽 메모·문구, 발표 대본(rev 69), 기획안(백업 scratchpad `전체기획안_backup_20261202b.txt`) 수정.
 
@@ -322,6 +322,32 @@ v2 단계:
    - 상담 지침: 학대(정서적 학대 포함) 질문엔 "그 답변에서 바로" 단정 없음 + 자료 기준(1/2회 질문만 하고 미룬 적 있음).
    - 평가: C34(이번 주 급식, `now` 고정)·C35(과자 정서적 학대)·K22(→ Level 3·LEGAL_CLAIM·담임 대상)·Q24~Q26(`expectChunkText` = 맞는 주 조각). C34·C35·C31·C14 3회, Q01~Q26(Q09 알려진 경계값 제외) 통과.
    - 슬라이드 7(demo.html)·발표 대본 시연 부분 수정.
+
+- 채팅 깜빡임·속도 (2026-12-23 사용자 제보)
+   - 깜빡임: 첫 답변 뒤 `/parent/chat` → `/parent/chat/[id]` 로 옮길 때 페이지마다 있던 Suspense 때문에 화면 전체가 "불러오는 중…"으로 바뀌었음
+     → `src/app/parent/chat/layout.tsx` 한 곳에만 Suspense, 그 폴더의 page 는 `export const instant = false`. 답변이 보이면 "입력 중" 점도 숨김.
+   - 속도: **Vercel 함수가 미국(iad1), DB 는 한국 쪽**이라 DB 호출마다 태평양 왕복(응답 헤더 `icn1::iad1`) → `vercel.json` `regions: ["icn1"]`.
+     `actions.ts` 는 메시지 저장과 답변 준비(`prepareReply`: 자료 검색·학생·이전 문의)를 함께 진행. `gemini.ts` `firstAnswer`: 채팅은 5초 동안 답이 없으면 하나 더 불러 먼저 온 답을 씀.
+     가짜 DB(왕복 0.2초)·AI 시간 고정 시험: 첫 답변을 읽을 때까지 4.7초 → 2.0초(서버를 한국으로 옮긴 조건). 실제 배포 사이트 시간은 push 후 확인 필요.
+   - AI 가 `[근거:1]` 처럼 괄호를 하나만 써도 근거 표시로 받음(`documents.ts` SOURCE_MARKER, 평가 C35).
+
+- 민원대응팀도 학교 익명 통계 (2026-12-23 사용자 요청) — `0014_team_stats.sql` (여러 번 실행 가능, 실제 Supabase 적용됨 — 사용자가 실행했다고 함, 2026-12-23)
+   - `school_stats` 권한을 ADMIN → ADMIN·MANAGER 로만 넓힘(세는 내용은 그대로, 담임·학부모는 여전히 막힘). `getAdminCases`·`getMonthlyReport` 도 MANAGER 허용.
+     0014 전 DB 면 민원대응팀 화면은 통계 없이 목록만 보임. 통계 화면은 `src/components/admin/SchoolStats.tsx`.
+   - 권한 점검 216개: PGlite 빈 DB·시연 데이터 둘 다 통과, 0014 를 빼면 민원대응팀 통계 1개만 실패. (고친 `seed_demo_cases.sql` 도 함께 확인: 10건, demo_reset 으로 0건)
+- 학부모 정리 화면의 [내용 수정] 없앰 (2026-12-23 사용자 결정): `saveSummaryDraft`·입력칸 삭제, `sendToSchool(conversationId)` 는 화면이 보낸 글이 아니라 저장된 `summary_draft` 를 그대로 전달.
+   다른 점이 있으면 [조금 더 상담하기]로 말하고 다시 정리. 기획안·발표 자료에는 "확인·수정" 문구가 아직 남아 있음(위 6단계 기록의 "수정"도 예전 동작).
+- 학교 익명 통계 새 화면 (2026-12-23 사용자가 시안 고름: 입체 카드 + 온담 색) — `0015_stats_dashboard.sql` (여러 번 실행 가능, **실제 Supabase 에는 아직 실행 안 함 — 사용자가 실행**)
+   - 교장·교감: 숫자 카드 4개(지난주·지난달 이맘때와 비교)·상담 추이(최근 8주)·Level 도넛·답변 진행·주제 분야·특이민원 후보 유형.
+     민원대응팀은 여기에 이관·반복 카드, 민원 처리 단계, 답변 기한, 답변까지 걸린 날, 학년별 비교를 더하고 답변 진행은 뺌. 법적·중대 사안 칸은 빼기로 함.
+   - 답변 기한 = 전달일 + Level 2 7일 / Level 3 14일(교육부 매뉴얼 예시, 주말 포함, 한국 날짜). "기한 가까움" = 3일 이하 남음. 고른 기간과 상관없이 지금 기준.
+     통계 화면에만 표시(사용자 결정) — 교사 업무함·학부모 화면에는 없음.
+   - 0015: `school_stats` 에 specials·repeats3·transferredWaiting·stages·replyDays·now 추가, `school_trend(p_weeks)` 새로. 권한은 그대로(ADMIN·MANAGER). 0012·0014 를 다시 실행하면 0015 도 다시.
+     0015 전 DB 면 새 칸만 숨고 나머지는 나옴.
+   - 파일: `src/components/admin/{SchoolStats,StatsCharts}.tsx`·`stats.css`, 모양 `src/lib/school-stats.ts`, 월간 보고서용 예전 모양은 `StatsBody.tsx`.
+     ⚠ `.module.css` 는 이 프로젝트에서 동작하지 않음(next.config.ts 가 모든 css 를 Tailwind 처리기로 넘김 → 클래스가 undefined, 오류도 안 남). 일반 CSS 에 고유한 앞글자(`stat-`)를 붙여 쓸 것.
+   - 확인: 권한 점검 223개(PGlite 빈 DB·시연 데이터), 예전 항목은 옛 함수와 값 같음, 기한·걸린 날 경계값, 가짜 데이터로 화면(1440·900·390px, 0015 없는 경우, 6개 학년), tsc·eslint·build. 실제 DB 화면은 0015 실행 뒤 확인 필요.
+- 새 상담 첫 인사·버튼 문구 바꿈 (2026-12-23 사용자 선택 1안): 버튼 "학교생활에 대해 궁금한 점이 있어요" / "아이 일로 상담하고 싶어요" (`ChatView.tsx` QUICK_STARTS, 인사말 `counselor-prompt.ts` GREETING).
 
 - 1학년 테스트 계정 (2026-11-29 사용자 요청, 처음엔 1·2학년이었으나 "6학년까지 다 만들 수는 없으니 1학년만"으로 줄임) — `supabase/seed_grade1.sql` (여러 번 실행 가능, seed_test·seed_admin 다음)
    - parent3(이서윤, 1학년 1반) / teacher3(1학년 1반 담임) / admin3(1학년 부장, MANAGER) @example.com.

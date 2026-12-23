@@ -1,4 +1,4 @@
-// 문의 주제 분야 (v2 D 통계, 0010) — 분류 AI 가 정하고 교장·교감 통계에서 건수만 센다.
+// 문의 주제 분야 (v2 D 통계, 0010) — 분류 AI 가 정하고 학교 익명 통계에서 건수만 센다.
 // 화면·서버·평가가 같이 쓰므로 server-only 가 아니다.
 export const SUBJECTS = ["PEER", "GUIDANCE", "LEARNING", "SAFETY", "SCHOOL_LIFE", "OTHER"] as const;
 export type Subject = (typeof SUBJECTS)[number];

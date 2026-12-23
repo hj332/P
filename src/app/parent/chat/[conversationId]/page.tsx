@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { GREETING } from "@/lib/ai/counselor-prompt";
 import { hasReply } from "@/lib/cases";
@@ -6,15 +5,10 @@ import { ChatView } from "@/components/parent/ChatView";
 import { ParentShell, ProgressPanel } from "@/components/parent/ParentShell";
 import { formatKoreanDateTime, getConversation, getParentContext } from "../../data";
 
-export default function Page(props: PageProps<"/parent/chat/[conversationId]">) {
-  return (
-    <Suspense fallback={<p className="p-6 text-muted">불러오는 중…</p>}>
-      <ChatPage params={props.params} />
-    </Suspense>
-  );
-}
+// 다음 화면이 준비될 때까지 지금 화면을 그대로 둔다 (../layout.tsx 설명 참고)
+export const instant = false;
 
-async function ChatPage({ params }: { params: Promise<{ conversationId: string }> }) {
+export default async function Page({ params }: PageProps<"/parent/chat/[conversationId]">) {
   const { conversationId } = await params;
   const { supabase, profile, schoolName, childList, conversations } = await getParentContext();
   // RLS: 다른 사람의 상담 id 를 넣으면 아무것도 나오지 않는다 → 404

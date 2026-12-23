@@ -1,4 +1,4 @@
-// 상담 요약의 모양. 화면(학부모 수정), 서버(AI 생성·검증), 교사 업무함이 함께 쓴다.
+// 상담 요약의 모양. 화면(학부모 확인), 서버(AI 생성·검증), 교사 업무함이 함께 쓴다.
 // DB: conversations.summary_draft (학부모만), cases.final_summary (전달 동의 후 교사에게).
 // 기획안 15장 "사실 / 해석 / 요구사항 분리" + design/screens/ParentSummary.html 의 행 구성.
 

@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Icon } from "@/components/brand/icons";
-import { continueConsultation, endConsultation, saveSummaryDraft, sendToSchool } from "@/app/parent/actions";
-import { SUMMARY_MAX, SUMMARY_ROWS, type Summary } from "@/lib/summary";
+import { continueConsultation, endConsultation, sendToSchool } from "@/app/parent/actions";
+import { SUMMARY_ROWS, type Summary } from "@/lib/summary";
 
 type Mode = "review" | "sent" | "closed";
 
@@ -15,11 +15,12 @@ const TAG_STYLE = {
   요구: "bg-warn-bg text-warn-fg",
 } as const;
 
-// 상담 내용 정리 → 확인·수정 → 전달 선택 (design/screens/ParentSummary.html 왼쪽 영역)
+// 상담 내용 정리 → 확인 → 전달 선택 (design/screens/ParentSummary.html 왼쪽 영역)
+// [내용 수정]은 없음 (2026-12-23 사용자 결정) — 다른 점이 있으면 [조금 더 상담하기]로 말한 뒤 다시 정리한다
 export function SummaryView({
   conversationId,
   initialMode,
-  summary: initialSummary,
+  summary,
   classLabel,
 }: {
   conversationId: string;
@@ -29,9 +30,6 @@ export function SummaryView({
 }) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>(initialMode);
-  const [summary, setSummary] = useState<Summary | null>(initialSummary);
-  const [editing, setEditing] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const teacher = classLabel ? `${classLabel} 담임 선생님` : "담임 선생님";
@@ -48,32 +46,10 @@ export function SummaryView({
     });
   }
 
-  function toggleEdit() {
-    if (!summary) return;
-    if (!editing) {
-      setEditing(true);
-      return;
-    }
-    // [수정 완료] → 초안 저장
-    if (!dirty) {
-      setEditing(false);
-      return;
-    }
-    run(
-      () => saveSummaryDraft(conversationId, summary),
-      () => {
-        setEditing(false);
-        setDirty(false);
-      },
-    );
-  }
-
   const send = () =>
-    summary &&
     run(
-      () => sendToSchool(conversationId, summary),
+      () => sendToSchool(conversationId),
       () => {
-        setEditing(false);
         setMode("sent");
         router.refresh();
       },
@@ -83,7 +59,6 @@ export function SummaryView({
     run(
       () => endConsultation(conversationId),
       () => {
-        setEditing(false);
         setMode("closed");
         router.refresh();
       },
@@ -125,7 +100,7 @@ export function SummaryView({
         {summary && (
           <>
             <h3 className="m-0 mt-2 text-xl font-black text-heading">전달한 내용</h3>
-            <Rows summary={summary} editing={false} onChange={() => {}} />
+            <Rows summary={summary} />
           </>
         )}
       </div>
@@ -166,24 +141,10 @@ export function SummaryView({
           </span>
           상담 내용 정리
         </h2>
-        <span className="text-sm text-muted">AI가 정리한 초안 · 학부모님이 직접 고칠 수 있어요</span>
+        <span className="text-sm text-muted">AI가 정리한 내용 · 다른 점이 있으면 ‘조금 더 상담하기’로 말씀해 주세요</span>
       </div>
 
-      <Rows
-        summary={summary}
-        editing={editing}
-        onChange={(key, value) => {
-          setSummary((s) => (s ? { ...s, [key]: value } : s));
-          setDirty(true);
-        }}
-      />
-
-      {editing && (
-        <div className="flex items-center gap-2.5 rounded-[14px] bg-[#FFF8EC] px-[18px] py-3.5 text-[15px] text-[#7A3A06]">
-          <Icon name="pencil" size={18} />
-          수정 중이에요. 고친 내용 그대로 학교에 전달됩니다.
-        </div>
-      )}
+      <Rows summary={summary} />
 
       <h3 className="m-0 mt-3 text-xl font-black text-heading sm:text-2xl">
         이 내용이 맞나요? 이 내용을 학교에 전달하시겠습니까?
@@ -199,20 +160,11 @@ export function SummaryView({
         <button
           type="button"
           onClick={send}
-          disabled={pending || !summary.topic.trim()}
+          disabled={pending}
           className="flex min-h-16 items-center justify-center gap-3 rounded-[14px] bg-deep-green text-xl font-bold text-white hover:bg-[#0A3A2B] disabled:opacity-50"
         >
           <Icon name="send" size={22} />
           학교에 전달하기
-        </button>
-        <button
-          type="button"
-          onClick={toggleEdit}
-          disabled={pending}
-          className="flex min-h-16 items-center justify-center gap-3 rounded-[14px] border-[1.5px] border-[#CFDCCB] bg-white text-xl font-bold text-deep-green hover:bg-bg-soft disabled:opacity-50"
-        >
-          <Icon name={editing ? "circleCheck" : "pencil"} size={22} />
-          {editing ? "수정 완료" : "내용 수정"}
         </button>
         <button
           type="button"
@@ -240,15 +192,7 @@ export function SummaryView({
   );
 }
 
-function Rows({
-  summary,
-  editing,
-  onChange,
-}: {
-  summary: Summary;
-  editing: boolean;
-  onChange: (key: keyof Summary, value: string) => void;
-}) {
+function Rows({ summary }: { summary: Summary }) {
   return (
     <>
     <ol className="m-0 flex list-none flex-col gap-3.5 p-0">
@@ -269,33 +213,18 @@ function Rows({
             </span>
           </div>
           <div className="min-w-0 flex-[1_1_300px] sm:border-l sm:border-line sm:pl-6">
-            {editing ? (
-              <label className="flex flex-col gap-1.5">
-                <span className="sr-only">{row.label} 수정</span>
-                <textarea
-                  value={summary[row.key]}
-                  onChange={(e) => onChange(row.key, e.target.value)}
-                  rows={row.key === "topic" ? 1 : 3}
-                  maxLength={row.key === "topic" ? SUMMARY_MAX.topic : SUMMARY_MAX.other}
-                  className="box-border w-full resize-y rounded-xl border-[1.5px] border-[#9CCB84] bg-[#FBFEF8] px-3.5 py-3 text-[17px] leading-[1.6] text-ink"
-                />
-              </label>
-            ) : (
-              <p className="m-0 text-[17px] leading-[1.7] whitespace-pre-wrap text-[#24443A] sm:text-lg">
-                {summary[row.key] || "—"}
-              </p>
-            )}
+            <p className="m-0 text-[17px] leading-[1.7] whitespace-pre-wrap text-[#24443A] sm:text-lg">{summary[row.key] || "—"}</p>
           </div>
         </li>
       ))}
     </ol>
-    {/* AI 안내 내용 (기획안 4장) — AI 가 정리한 기록이라 고칠 수 없고, 선생님께 함께 전달된다 */}
+    {/* AI 안내 내용 (기획안 4장) — AI 가 정리한 기록, 선생님께 함께 전달된다 */}
     {summary.guidance && (
       <div className="flex flex-col gap-1.5 rounded-[20px] border border-dashed border-[#CFE3C4] bg-[#FAFCF8] px-5 py-4 sm:px-7">
         <span className="flex items-center gap-2 text-[15px] font-bold text-body">
           <Icon name="info" size={18} />
           AI 안내 내용
-          <span className="text-xs font-medium text-muted">상담 중 AI가 안내한 내용이에요 · 선생님께 함께 전달돼요 · 고칠 수 없어요</span>
+          <span className="text-xs font-medium text-muted">상담 중 AI가 안내한 내용이에요 · 선생님께 함께 전달돼요</span>
         </span>
         <p className="m-0 text-base leading-[1.7] whitespace-pre-wrap text-[#24443A]">{summary.guidance}</p>
       </div>

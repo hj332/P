@@ -6,7 +6,7 @@ import { getAdminCases } from "../teacher/data";
 
 // 공유받은 문의 목록 — 교장·교감(ADMIN)·민원대응팀(MANAGER)에게 공유된 문의만 보인다 (DB RLS).
 //   민원대응팀: 담임 공유·이관 + Level 2·3 자동 공유 (0012) / 교장·교감: 공유 + Level 3 자동 공유 (0013)
-// 교장·교감에게는 아래에 학교 익명 통계(school_stats)도 보인다 (v2 B, D: 기간·주제 분야·월간 보고서). 특이민원·반복은 건수만, 내용은 공유받은 문의만.
+// 아래에 학교 익명 통계(school_stats)도 보인다 — 교장·교감·민원대응팀 (0014) (v2 B, D: 기간·주제 분야·월간 보고서). 특이민원·반복은 건수만, 내용은 공유받은 문의만.
 export default function Page() {
   return (
     <Suspense fallback={<p className="p-6 text-muted">불러오는 중…</p>}>
@@ -51,7 +51,7 @@ async function AdminList() {
 
         <InboxView cases={cases} others={archived} mode="admin" viewerRole={profile.role} />
 
-        {stats && stats.length > 0 && <SchoolStats periods={stats} />}
+        {stats && stats.periods.length > 0 && <SchoolStats periods={stats.periods} trend={stats.trend} team={team} />}
       </main>
     </TeacherShell>
   );

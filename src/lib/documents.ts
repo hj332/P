@@ -120,7 +120,8 @@ export function legalNeeds(text: string): LegalNeed[] {
 export type SourceRef = { documentId: string; title: string; source: string; isSample: boolean };
 
 // 상담 AI 가 답변 끝에 붙이는 근거 표시: [[근거:1,2]] → 몇 번째 자료를 썼는지 (1부터)
-const SOURCE_MARKER = /\[\[\s*근거\s*[:：]\s*([\d,\s]+)\]\]/g;
+// (AI 가 가끔 괄호를 하나만 쓴다 "[근거:1]" — 2026-12-23 평가 C35 → 화면에 글자가 그대로 남지 않게 함께 받는다)
+const SOURCE_MARKER = /\[{1,2}\s*근거\s*[:：]\s*([\d,\s]+)\]{1,2}/g;
 
 // AI 가 지침의 자료 이름표 "[자료 1] 제목" 을 그대로 따라 쓰는 경우가 있다 (2026-11-29 parent3 화면) → 근거 표시로 보고 화면에서는 뺀다
 const DOC_LABEL_LINE = /^[ \t]*\[\s*자료\s*(\d+)\s*\][^\n]*\n?/gm;
