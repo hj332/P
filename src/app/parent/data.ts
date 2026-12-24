@@ -13,6 +13,7 @@ export type ConversationItem = {
   // 학교에 전달된 상담이면 그 문의(Case)
   caseId: string | null;
   caseStatus: string | null;
+  replyCount: number; // 2 이상이면 추가 답변이 있음 (0019)
 };
 
 export type ChildItem = { id: string; label: string; classLabel: string | null };
@@ -25,7 +26,7 @@ export async function getParentContext() {
     supabase.from("students").select("id, name, classes(grade, class_no)").order("name"),
     supabase
       .from("conversations")
-      .select("id, status, created_at, summary_draft, messages(content, role, created_at), cases(id, status)")
+      .select("id, status, created_at, summary_draft, messages(content, role, created_at), cases(id, status, case_replies(id))")
       .eq("messages.role", "parent")
       .order("created_at", { ascending: false })
       .order("created_at", { referencedTable: "messages", ascending: true })
@@ -44,7 +45,8 @@ export async function getParentContext() {
       const topic = (c.summary_draft as { topic?: string } | null)?.topic;
       const first = (c.messages as { content: string }[] | null)?.[0]?.content;
       // cases.conversation_id 가 unique 라 하나(또는 없음)만 온다
-      const cs = c.cases as unknown as { id: string; status: string } | { id: string; status: string }[] | null;
+      type Sent = { id: string; status: string; case_replies: { id: string }[] | null };
+      const cs = c.cases as unknown as Sent | Sent[] | null;
       const kase = Array.isArray(cs) ? cs[0] : cs;
       return {
         id: c.id,
@@ -53,6 +55,7 @@ export async function getParentContext() {
         title: topic || (first ? first.slice(0, 28) + (first.length > 28 ? "…" : "") : "새 상담"),
         caseId: kase?.id ?? null,
         caseStatus: kase?.status ?? null,
+        replyCount: kase?.case_replies?.length ?? 0,
       };
     })
     // 아직 한마디도 하지 않은 빈 상담은 목록에서 뺀다

@@ -374,6 +374,12 @@ begin
       r := r || jsonb_build_object('t','담임1: 함수를 거치지 않고 답변 직접 넣기','want','막힘','got','막힘','d',sqlerrm);
     end;
     begin
+      perform public.add_case_reply(v_case, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','담임1: 첫 답변 전에 추가 답변 (0019)','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 첫 답변 전에 추가 답변 (0019)','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    begin
       perform public.reply_to_case(v_case, '   ');
       r := r || jsonb_build_object('t','담임1: 빈 답변 보내기','want','막힘','got','통과됨');
     exception when others then
@@ -389,6 +395,49 @@ begin
     r := r || jsonb_build_object('t','담임1: 답변 후 Case 상태가 "답변 완료"','want','1','got',n::text);
     select count(*) into n from public.case_replies where case_id = v_case;
     r := r || jsonb_build_object('t','담임1: 보낸 답변이 보임','want','1','got',n::text);
+    begin
+      perform public.add_case_reply(v_case, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','담임1: 추가 답변 1번째 (0019)','want','성공','got','성공');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 추가 답변 1번째 (0019)','want','성공','got','실패','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_reply(v_case, '  ');
+      r := r || jsonb_build_object('t','담임1: 빈 추가 답변','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 빈 추가 답변','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    reset role; perform pg_temp.login(v_t2);
+    begin
+      perform public.add_case_reply(v_case, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','담임2: 다른 반 문의에 추가 답변','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임2: 다른 반 문의에 추가 답변','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    reset role; perform pg_temp.login(v_pa);
+    begin
+      perform public.add_case_reply(v_case, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','학부모A: 추가 답변 함수 호출','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','학부모A: 추가 답변 함수 호출','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    reset role; perform pg_temp.login(v_t1);
+    begin
+      perform public.add_case_reply(v_case, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','담임1: 추가 답변 2번째','want','성공','got','성공');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 추가 답변 2번째','want','성공','got','실패','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_reply(v_case, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','담임1: 추가 답변 3번째 (2번까지)','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 추가 답변 3번째 (2번까지)','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    select count(*) into n from public.case_replies where case_id = v_case;
+    r := r || jsonb_build_object('t','담임1: 답변 + 추가 답변 2개','want','3','got',n::text);
+    select count(*) into n from public.cases where id = v_case and status = 'RESOLVED';
+    r := r || jsonb_build_object('t','담임1: 추가 답변 뒤에도 학부모 확인 전 상태','want','1','got',n::text);
     begin
       perform public.reply_to_case(v_case, '[점검] 두 번째 답변');
       r := r || jsonb_build_object('t','담임1: 같은 문의에 두 번 답변','want','막힘','got','통과됨');
@@ -434,7 +483,7 @@ begin
     -- ---------- 학부모A : 답변 확인 ----------
     reset role; perform pg_temp.login(v_pa);
     select count(*) into n from public.case_replies where case_id = v_case and author_name <> '';
-    r := r || jsonb_build_object('t','학부모A: 선생님 답변이 보임 (보낸 선생님 이름 포함)','want','1','got',n::text);
+    r := r || jsonb_build_object('t','학부모A: 선생님 답변이 보임 (보낸 선생님 이름 포함, 추가 답변 2개까지)','want','3','got',n::text);
     begin
       update public.cases set status = 'CLOSED' where id = v_case;
       get diagnostics n = row_count;
@@ -1029,9 +1078,34 @@ begin
     exception when others then
       r := r || jsonb_build_object('t','민원대응팀: 이관받은 문의에 답변 → 답변 완료','want','1','got','실패','d',sqlerrm);
     end;
+    begin
+      perform public.add_case_reply(v_case6, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','민원대응팀: 이관받은 문의에 추가 답변 (0019)','want','성공','got','성공');
+    exception when others then
+      r := r || jsonb_build_object('t','민원대응팀: 이관받은 문의에 추가 답변 (0019)','want','성공','got','실패','d',sqlerrm);
+    end;
+    select count(*) into n from public.opened_case_ids() x where x = v_case6;
+    r := r || jsonb_build_object('t','민원대응팀: 열린 문의 목록에 이관받은 문의','want','1','got',n::text);
+    reset role; perform pg_temp.login(v_t2);
+    begin
+      perform public.add_case_reply(v_case6, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','담임2: 이관한 문의에 추가 답변','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임2: 이관한 문의에 추가 답변','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    select count(*) into n from public.opened_case_ids();
+    r := r || jsonb_build_object('t','담임2: 열린 문의 목록은 관리자만','want','0','got',n::text);
+    reset role; perform pg_temp.login(v_ad);
+    begin
+      perform public.add_case_reply(v_case6, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','관리자: 이관된 문의에 추가 답변','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','관리자: 이관된 문의에 추가 답변','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    reset role; perform pg_temp.login(v_mg);
     reset role; perform pg_temp.login(v_pb);
     select count(*) into n from public.case_replies where case_id = v_case6 and author_name = '민원대응팀';
-    r := r || jsonb_build_object('t','학부모B: 민원대응팀의 답변이 보임','want','1','got',n::text);
+    r := r || jsonb_build_object('t','학부모B: 민원대응팀의 답변이 보임 (추가 답변 포함)','want','2','got',n::text);
     select count(*) into n from public.case_share_notes where case_id = v_case6;
     r := r || jsonb_build_object('t','학부모B: 이관 메모는 못 봄','want','0','got',n::text);
     select count(*) into n from public.risk_assessments where case_id = v_case6;
@@ -1089,9 +1163,40 @@ begin
     reset role; perform pg_temp.login(v_t1);
     begin
       perform public.add_case_note(v_case2, 'MANAGER', '[점검] 담임 메모');
-      r := r || jsonb_build_object('t','담임1: 메모 남기기 함수 (관리자만)','want','막힘','got','통과됨');
+      r := r || jsonb_build_object('t','담임1: 공유된 민원대응팀에 메모 답장 (0018)','want','성공','got','성공');
     exception when others then
-      r := r || jsonb_build_object('t','담임1: 메모 남기기 함수 (관리자만)','want','막힘','got','막힘','d',sqlerrm);
+      r := r || jsonb_build_object('t','담임1: 공유된 민원대응팀에 메모 답장 (0018)','want','성공','got','실패','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_note(v_case2, 'ADMIN', '[점검] 담임 메모');
+      r := r || jsonb_build_object('t','담임1: 공유된 교장·교감에게 메모 답장 (0018)','want','성공','got','성공');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 공유된 교장·교감에게 메모 답장 (0018)','want','성공','got','실패','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_note(v_case2, 'TEACHER', '[점검] 담임 메모');
+      r := r || jsonb_build_object('t','담임1: 담임 자신에게 메모','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 담임 자신에게 메모','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_note(v_case, 'MANAGER', '[점검] 담임 메모');
+      r := r || jsonb_build_object('t','담임1: 공유하지 않은 문의에서 민원대응팀에 메모','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 공유하지 않은 문의에서 민원대응팀에 메모','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_note(v_case, 'ADMIN', '[점검] 담임 메모');
+      r := r || jsonb_build_object('t','담임1: 공유하지 않은 문의에서 교장·교감에게 메모','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 공유하지 않은 문의에서 교장·교감에게 메모','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    reset role; perform pg_temp.login(v_t2);
+    begin
+      perform public.add_case_note(v_case2, 'MANAGER', '[점검] 담임 메모');
+      r := r || jsonb_build_object('t','담임2: 다른 반 문의에 메모','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','담임2: 다른 반 문의에 메모','want','막힘','got','막힘','d',sqlerrm);
     end;
 
     reset role; perform pg_temp.login(v_pa);
@@ -1268,6 +1373,18 @@ begin
       r := r || jsonb_build_object('t','비로그인: 전달 함수 호출','want','막힘','got','통과됨');
     exception when others then
       r := r || jsonb_build_object('t','비로그인: 전달 함수 호출','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_reply(v_case, '[점검] 추가 답변');
+      r := r || jsonb_build_object('t','비로그인: 추가 답변 함수 호출','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','비로그인: 추가 답변 함수 호출','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    begin
+      perform public.opened_case_ids();
+      r := r || jsonb_build_object('t','비로그인: 열린 문의 목록 함수','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','비로그인: 열린 문의 목록 함수','want','막힘','got','막힘','d',sqlerrm);
     end;
     begin
       perform public.reply_to_case(v_case, '[점검] 비로그인 답변');

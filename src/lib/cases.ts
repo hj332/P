@@ -6,6 +6,7 @@
 export type CaseReply = { body: string; authorName: string; createdAt: string };
 
 export const REPLY_MAX = 4000;
+export const EXTRA_REPLY_MAX = 2; // 추가 답변은 문의당 2번까지 (DB 함수 add_case_reply, 0019)
 
 // 교사·관리자 화면의 상태 표시
 export const CASE_STATUS: Record<string, { label: string; fg: string }> = {
@@ -78,11 +79,19 @@ export function canWriteReply(c: { status: string; transferredAt: string | null 
   return false;
 }
 
-// 관리자가 [메모 남기기]로 메모를 보낼 수 있는 사람 (DB 함수 add_case_note 와 같은 기준, 0016)
-//   교장·교감: 담임·민원대응팀 / 민원대응팀: 담임, 그리고 이미 공유된 문의면 교장·교감
-export function noteTargets(c: { sharedAdminAt: string | null }, viewerRole: string): NoteTarget[] {
+// [추가 답변 보내기] 를 쓸 수 있는가 (DB 함수 add_case_reply 와 같은 기준, 0019)
+//   첫 답변을 맡은 쪽(담임, 이관했으면 민원대응팀)만, 학부모가 [답변 잘 받았어요]를 누르기 전까지, 2번까지
+export function canAddReply(c: { status: string; transferredAt: string | null; replies: CaseReply[] }, viewerRole: string) {
+  if (c.status !== "RESOLVED" || c.replies.length === 0 || c.replies.length > EXTRA_REPLY_MAX) return false;
+  return viewerRole === (c.transferredAt ? "MANAGER" : "TEACHER");
+}
+
+// 메모를 보낼 수 있는 상대 (DB 함수 add_case_note 와 같은 기준, 0016·0018)
+//   교장·교감: 담임·민원대응팀 / 민원대응팀: 담임, 그리고 이미 공유된 문의면 교장·교감 / 담임: 이미 공유된 상대에게만
+export function noteTargets(c: { sharedManagerAt: string | null; sharedAdminAt: string | null }, viewerRole: string): NoteTarget[] {
   if (viewerRole === "ADMIN") return ["TEACHER", "MANAGER"];
   if (viewerRole === "MANAGER") return c.sharedAdminAt ? ["TEACHER", "ADMIN"] : ["TEACHER"];
+  if (viewerRole === "TEACHER") return [...(c.sharedManagerAt ? ["MANAGER" as const] : []), ...(c.sharedAdminAt ? ["ADMIN" as const] : [])];
   return [];
 }
 

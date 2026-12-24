@@ -25,8 +25,11 @@ export type InboxCase = {
   myLastViewedAt: string | null | undefined; // 마지막으로 연 때 (0017, "새 메모" 기준). undefined = 0017 전 DB
   studentName: string;
   classLabel: string | null;
+  grade: number | null;
+  opened: boolean; // 교직원 누군가 이미 열었는지 (통계의 확인 전 / 확인 중)
   summary: Summary | null;
-  reply: CaseReply | null;
+  replies: CaseReply[]; // 보낸 순서. 첫 답변 + 추가 답변 (0019)
+  reply: CaseReply | null; // 마지막으로 보낸 답변 (지난 문의함으로 옮기는 기준)
   notes: ShareNote[]; // 공유 메모 (case_share_notes RLS: 교직원만)
   risk: Risk | null; // AI 분류 (risk_assessments RLS: 교직원만). null = 아직 분류 전
 };
@@ -34,7 +37,7 @@ export type InboxCase = {
 type Supa = Awaited<ReturnType<typeof requireRole>>["supabase"];
 
 const CASE_COLUMNS =
-  "id, status, created_at, escalated_at, shared_manager_at, shared_admin_at, final_summary, students(name, classes(grade, class_no)), case_replies(body, author_name, created_at), assignments(*), case_share_notes(author_name, target, note, created_at), risk_assessments!risk_assessments_case_id_fkey(*)";
+  "id, status, created_at, teacher_viewed_at, escalated_at, shared_manager_at, shared_admin_at, final_summary, students(name, classes(grade, class_no)), case_replies(body, author_name, created_at), assignments(*), case_share_notes(author_name, target, note, created_at), risk_assessments!risk_assessments_case_id_fkey(*)";
 
 export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" | "escalated_at" } = {}) {
   const order = opts.orderBy ?? "created_at";
@@ -58,7 +61,9 @@ export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" |
     const notes = ((c.case_share_notes ?? []) as { author_name: string; target: string; note: string; created_at: string }[])
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((n) => ({ authorName: n.author_name, target: n.target as NoteTarget, note: n.note, createdAt: n.created_at }));
-    const last = replies.sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1);
+    const sent = replies
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((r) => ({ body: r.body, authorName: r.author_name, createdAt: r.created_at }));
     return {
       id: c.id,
       status: c.status,
@@ -71,8 +76,11 @@ export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" |
       myLastViewedAt: mine[0]?.last_viewed_at,
       studentName: st?.name ?? "학생",
       classLabel: st?.classes ? `${st.classes.grade}학년 ${st.classes.class_no}반` : null,
+      grade: st?.classes?.grade ?? null,
+      opened: !!c.teacher_viewed_at || mine.some((a) => a.viewed_at),
       summary: parseSummary(c.final_summary),
-      reply: last ? { body: last.body, authorName: last.author_name, createdAt: last.created_at } : null,
+      replies: sent,
+      reply: sent.at(-1) ?? null,
       notes,
       risk: parseRisk(c.risk_assessments),
     };
@@ -92,10 +100,14 @@ export async function getAdminCases({ withStats = true }: { withStats?: boolean 
   const { supabase, profile } = await requireRole(["ADMIN", "MANAGER"]);
   const now = Date.now(); // requireRole() 이 connection() 으로 요청 시점 렌더링을 보장한다
   // 학교 익명 통계는 교장·교감·민원대응팀 (0014, DB 함수가 다시 확인한다. 0014 전 DB 면 민원대응팀은 통계 없이 목록만) — 기간별(이번 주/이번 달/이번 학기/전체)로 한 번에 불러 둔다
-  const [cases, stats] = await Promise.all([
+  // opened_case_ids: 나 말고 다른 교직원이 연 것까지 알아야 통계의 "확인 전/확인 중"과 목록이 맞는다 (0019, 없으면 담임·내가 연 것만)
+  const [found, stats, opened] = await Promise.all([
     loadCases(supabase, { orderBy: "escalated_at" }),
     withStats ? loadPeriodStats(supabase, now) : Promise.resolve(null),
+    withStats ? supabase.rpc("opened_case_ids") : Promise.resolve({ data: null }),
   ]);
+  const openedIds = new Set((opened.data as string[] | null) ?? []);
+  const cases = found.map((c) => (openedIds.has(c.id) ? { ...c, opened: true } : c));
   const { active, archived } = splitArchived(cases, now);
   return { profile, cases: active, archived, stats };
 }

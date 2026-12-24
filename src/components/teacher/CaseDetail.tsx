@@ -1,18 +1,21 @@
 "use client";
 
+// 문의 상세 (2026-12-24 줄임): 요약 → 메모 → 답변 → 공유·이관 → 접힌 참고 칸(AI 분류·AI 안내 내용·관련 학교 자료).
+// 업무함과 지난 문의함(CaseInbox)이 함께 쓴다.
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/brand/icons";
 import type { InboxCase } from "@/app/teacher/data";
-import { addCaseNote, escalateCase, generateReplyDraft, sendReply, transferCase } from "@/app/teacher/actions";
+import { addCaseNote, addReply, escalateCase, generateReplyDraft, sendReply, transferCase } from "@/app/teacher/actions";
 import {
   BLANK_PATTERN,
+  EXTRA_REPLY_MAX,
   REPLY_MAX,
   SHARE_TARGETS,
+  canAddReply,
   canReply,
   canTransfer,
   canWriteReply,
-  caseStatusOf,
   formatCaseTime,
   newNotesOf,
   noteTargets,
@@ -22,236 +25,9 @@ import {
   type ShareNote,
   type ShareTarget,
 } from "@/lib/cases";
-import { LEVEL_LABEL, legalLabels, levelChip, repeatEscalated, signalLabels, specialLabels, type Risk } from "@/lib/risk";
+import { LEVEL_LABEL, legalLabels, repeatEscalated, signalLabels, specialLabels, type Risk } from "@/lib/risk";
 
 export type Mode = "teacher" | "admin";
-export type Filter = "all" | "new" | "waiting" | "done";
-
-// 필터 이름과 기준 (미확인 → 답변 대기 → 답변 완료)
-// 공유받은 사람(교장·교감, 민원대응팀)의 "미확인/답변 대기"는 Case 상태가 아니라 내가 열었는지(myViewedAt)로 정한다.
-// (둘 다에게 공유됐을 때 한 사람이 열었다고 다른 사람 화면까지 "답변 대기"가 되지 않게)
-export const FILTERS: Record<Mode, { key: Filter; label: string; match: (c: InboxCase) => boolean }[]> = {
-  teacher: [
-    { key: "all", label: "전체", match: () => true },
-    { key: "new", label: "미확인", match: (c) => c.status === "NEW" },
-    { key: "waiting", label: "답변 대기", match: (c) => ["TEACHER_REVIEWING", "ESCALATED", "ADMIN_REVIEWING"].includes(c.status) },
-    { key: "done", label: "답변 완료", match: (c) => c.status === "RESOLVED" || c.status === "CLOSED" },
-  ],
-  admin: [
-    { key: "all", label: "전체", match: () => true },
-    { key: "new", label: "미확인", match: (c) => !c.reply && !c.myViewedAt },
-    { key: "waiting", label: "답변 대기", match: (c) => !c.reply && !!c.myViewedAt },
-    { key: "done", label: "답변 완료", match: (c) => !!c.reply },
-  ],
-};
-
-// 목록의 상태 표시. 공유받은 사람 화면에서는 "내가 열었는지" 기준, 직접 답변할 문의는 "답변 필요".
-export function statusFor(c: InboxCase, mode: Mode, mustReply = false) {
-  if (mode === "teacher" || c.reply) return caseStatusOf(c.status);
-  if (mustReply) return { label: "답변 필요", fg: "text-[#4B3A84]" };
-  return c.myViewedAt ? { label: "답변 대기", fg: "text-ok-fg" } : { label: "미확인", fg: "text-warn-fg" };
-}
-
-// 상세를 실제로 열었을 때만 열람 기록을 남긴다 (같은 Case 는 화면에 있는 동안 한 번만, 그 뒤 새 메모가 오면 한 번 더)
-export function useOpenLog(selected: InboxCase | null, mode: Mode, viewerRole: string) {
-  const router = useRouter();
-  const logged = useRef(new Set<string>());
-  useEffect(() => {
-    if (!selected) return;
-    const memo = newNotesOf(selected.notes, selected.myLastViewedAt, viewerRole).at(-1)?.createdAt;
-    // 기록한 메모 시각까지 기억한다 → 같은 메모로 두 번 기록하지 않는다
-    const key = memo ? `${selected.id} ${memo}` : selected.id;
-    if (logged.current.has(key)) return;
-    logged.current.add(selected.id).add(key);
-    // 미확인 → 답변 대기로 바뀌거나 "새 메모" 표시가 사라지는 경우에만 다시 불러온다
-    const willChange = !!memo || (mode === "teacher" ? selected.status === "NEW" : !selected.myViewedAt);
-    fetch(`/${mode}/cases/${selected.id}/open`, { method: "POST" })
-      .then(async (r) => {
-        // classified: 아직 분류 안 된 문의를 서버가 방금 AI 로 분류함 → 결과를 보여 주려고 다시 불러온다
-        const body = (await r.json().catch(() => ({}))) as { classified?: boolean };
-        if (r.ok && (willChange || body.classified)) router.refresh();
-      })
-      .catch(() => {
-        // 네트워크 실패면 다음에 다시 시도
-        logged.current.delete(selected.id);
-        logged.current.delete(key);
-      });
-  }, [selected, router, mode, viewerRole]);
-}
-
-// 지난 문의함의 목록 + 상세 카드 (교사, 민원대응팀·교장교감 mode="admin"). 업무함은 CaseInbox.
-export function InboxView({
-  cases,
-  mode = "teacher",
-  viewerRole = "TEACHER",
-  empty,
-  others = [],
-}: {
-  cases: InboxCase[];
-  mode?: Mode;
-  // 보는 사람의 역할 (MANAGER = 민원대응팀이면 교장·교감에게 공유 버튼, 이관받은 문의의 답변 작성이 생긴다)
-  viewerRole?: string;
-  // 목록이 비었을 때 문구 (지난 문의함 등)
-  empty?: { title: string; body: string };
-  // 이 목록에는 없지만 반복 문의의 "이전 문의" 제목을 찾을 때 쓸 다른 목록 (업무함 ↔ 지난 문의함)
-  others?: InboxCase[];
-}) {
-  const [filter, setFilter] = useState<Filter>("all");
-  const [query, setQuery] = useState("");
-  // 처음에는 아무것도 열지 않는다. 목록에서 직접 눌렀을 때만 상세를 열고 열람 기록을 남긴다.
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const detailRef = useRef<HTMLDivElement>(null);
-  const filters = FILTERS[mode];
-
-  const visible = useMemo(() => {
-    const q = query.trim();
-    const match = filters.find((f) => f.key === filter)?.match ?? (() => true);
-    return cases.filter((c) => {
-      if (!match(c)) return false;
-      if (!q) return true;
-      return c.studentName.includes(q) || (c.summary?.topic ?? "").includes(q);
-    });
-  }, [cases, filter, filters, query]);
-
-  const selected = cases.find((c) => c.id === selectedId) ?? null;
-
-  useOpenLog(selected, mode, viewerRole);
-
-  function pick(id: string) {
-    setSelectedId(id);
-    // 좁은 화면에서는 상세가 목록 아래에 있으므로 그쪽으로 스크롤한다
-    if (window.innerWidth < 1024) {
-      requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
-    }
-  }
-
-  if (cases.length === 0) {
-    return (
-      <div className="flex flex-col items-center gap-3 rounded-3xl border border-line bg-white p-10 text-center">
-        <span className="flex size-16 items-center justify-center rounded-full bg-parent-bubble text-deep-green">
-          <Icon name="fileText" size={30} />
-        </span>
-        <h2 className="m-0 text-xl font-black text-heading">
-          {empty?.title ?? (mode === "admin" ? "공유받은 문의가 없어요" : "아직 전달된 문의가 없어요")}
-        </h2>
-        <p className="m-0 text-[15px] text-body">
-          {empty?.body ??
-            (mode === "admin"
-              ? viewerRole === "MANAGER"
-                ? "민원(Level 2)·관리자 총괄 필요(Level 3)로 분류된 문의와 담임 선생님이 공유·이관한 문의가 이곳에 나타나요."
-                : "관리자 총괄 필요(Level 3)로 분류된 문의와 담임 선생님·민원대응팀이 공유한 문의가 이곳에 나타나요."
-              : "학부모님이 요약을 확인하고 전달에 동의하면 이곳에 나타나요.")}
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-wrap items-start gap-5">
-      {/* 목록 */}
-      <section aria-label="문의 목록" className="flex max-w-[420px] min-w-0 flex-[1_1_320px] flex-col gap-2.5">
-        <label className="flex min-h-11 items-center gap-2.5 rounded-xl bg-white px-3.5 text-muted ring-1 ring-[#E3EEDD]">
-          <Icon name="search" size={18} />
-          <span className="sr-only">문의 검색</span>
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="학생 이름, 상담 주제로 검색"
-            className="min-w-0 flex-1 border-0 bg-transparent text-[15px] text-ink outline-none placeholder:text-[#7A8A82]"
-          />
-        </label>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="상태로 거르기">
-          {filters.map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              aria-pressed={filter === f.key}
-              onClick={() => setFilter(f.key)}
-              className={
-                "min-h-[38px] rounded-full px-3.5 text-sm " +
-                (filter === f.key ? "bg-deep-green font-bold text-white" : "border border-[#DDE9D6] bg-white text-body")
-              }
-            >
-              {f.label} {cases.filter((c) => f.match(c)).length}
-            </button>
-          ))}
-        </div>
-
-        {visible.map((c) => {
-          const active = c.id === selectedId;
-          const st = statusFor(c, mode);
-          return (
-            <button
-              key={c.id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => pick(c.id)}
-              className={
-                "flex w-full flex-col gap-2.5 rounded-[18px] bg-white p-[18px] text-left text-ink " +
-                (active ? "border-2 border-ai-bubble shadow-[0_10px_24px_rgba(15,77,58,0.10)]" : "border border-line hover:border-[#CFE3C4]")
-              }
-            >
-              <span className="flex items-center justify-between gap-2">
-                {mode === "admin" ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#EFEAFB] px-2.5 py-0.5 text-xs font-bold text-[#4B3A84]">
-                    <Icon name="share" size={14} />
-                    공유받은 문의
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-ok-bg px-2.5 py-0.5 text-xs font-bold text-ok-fg">
-                    <Icon name="circleCheck" size={14} />
-                    학부모 전달 동의
-                  </span>
-                )}
-                <span className="text-xs text-muted">{formatCaseTime(mode === "admin" && c.escalatedAt ? c.escalatedAt : c.createdAt)}</span>
-              </span>
-              <strong className="text-[17px] font-bold">{c.summary?.topic ?? "상담 요청"}</strong>
-              {c.risk && <RiskChips r={c.risk} />}
-              <span className="flex items-center justify-between text-[13px] text-[#4D6157]">
-                <span>
-                  {c.classLabel ? `${c.classLabel} ` : ""}
-                  {c.studentName} 학부모
-                </span>
-                <span className={`font-bold ${st.fg}`}>{st.label}</span>
-              </span>
-            </button>
-          );
-        })}
-        {visible.length === 0 && <p className="m-0 p-4 text-center text-sm text-muted">조건에 맞는 문의가 없어요.</p>}
-
-        <p className="m-0 mt-1 flex gap-2 text-[13px] leading-[1.6] text-muted">
-          <span className="flex pt-0.5">
-            <Icon name="info" size={16} />
-          </span>
-          {mode === "admin"
-            ? viewerRole === "MANAGER"
-              ? "문의는 먼저 담임 선생님께 가요. 민원·관리자 총괄 필요 문의는 민원대응팀에도 자동으로 보이고, 이관받은 문의는 민원대응팀이 답변해요."
-              : "공유받지 않은 문의는 교장·교감 선생님께 보이지 않아요. (관리자 총괄 필요(Level 3) 문의는 자동으로 보여요)"
-            : "학부모가 ‘상담만 종료’한 대화는 업무함에 나타나지 않아요."}
-        </p>
-      </section>
-
-      {/* 상세 카드 */}
-      <div ref={detailRef} className="flex min-w-0 flex-[999_1_480px] scroll-mt-4">
-        {selected ? (
-          // key: 다른 문의를 열면 작성 중이던 답변 상태를 새로 시작한다
-          <CaseDetail key={selected.id} c={selected} cases={[...cases, ...others]} mode={mode} viewerRole={viewerRole} />
-        ) : (
-          <div className="flex w-full flex-col items-center gap-3 rounded-3xl border border-dashed border-[#CFE3C4] bg-white px-6 py-14 text-center">
-            <span className="flex size-14 items-center justify-center rounded-full bg-parent-bubble text-deep-green">
-              <Icon name="fileText" size={26} />
-            </span>
-            <p className="m-0 text-[17px] font-bold text-heading">목록에서 문의를 선택해 주세요</p>
-            <p className="m-0 text-sm text-muted">
-              {mode === "admin" ? "문의를 열면 ‘관리자 확인 중’으로 바뀌고 열람 기록이 남아요." : "문의를 열면 열람 기록이 남아요."}
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: InboxCase[]; mode: Mode; viewerRole: string }) {
   const s = c.summary;
@@ -261,122 +37,150 @@ export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases
   const fresh = newNotesOf(c.notes, seenUntil, role);
   const notesRef = useRef<HTMLDivElement>(null);
   const targets = shareableTargets(c, role);
+  const [showShare, setShowShare] = useState(false);
+  // 메모를 주고받는 칸: 받은 메모가 있으면 그 아래에 [답장하기], 없으면 아래 버튼 줄에 [메모 남기기]
+  const noteTo = noteTargets(c, role);
+  const notePanel = noteTo.length > 0 && <NotePanel c={c} targets={noteTo} viewerRole={role} />;
+  const transferable = mode === "teacher" && canTransfer(c, "TEACHER");
+  const shared = [c.sharedManagerAt && !c.transferredAt && "민원대응팀", c.sharedAdminAt && "교장·교감"].filter(Boolean).join(" · ");
+  const shareLabel = [c.transferredAt && "민원대응팀으로 이관됨", shared && `${shared}과 공유됨`].filter(Boolean).join(" · ");
+
   return (
     <article aria-label="문의 상세" className="w-full min-w-0 overflow-hidden rounded-3xl border border-line bg-white">
-      <div className="flex flex-wrap items-start justify-between gap-3.5 border-b border-[#EEF4EA] px-5 py-6 sm:px-[30px]">
-        <div className="flex flex-col gap-2">
-          <h2 className="m-0 text-2xl font-black tracking-[-0.5px] sm:text-[26px]">{s?.topic ?? "상담 요청"}</h2>
-          <span className="text-[15px] text-[#4D6157]">
-            {c.classLabel ? `${c.classLabel} ` : ""}
-            {c.studentName} 학부모 · 접수 {formatCaseTime(c.createdAt)}
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <span className="inline-flex items-center gap-2 rounded-xl bg-ok-bg px-3.5 py-2 text-sm font-bold text-ok-fg">
-            <Icon name="circleCheck" size={18} />
-            학부모 전달 동의함
-          </span>
-          {(
-            [
-              ["MANAGER", c.sharedManagerAt],
-              ["ADMIN", c.sharedAdminAt],
-            ] as [ShareTarget, string | null][]
-          ).map(([t, at]) =>
-            at ? (
-              <span
-                key={t}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#EFEAFB] px-3.5 py-2 text-sm font-bold text-[#4B3A84]"
+      <div className="flex flex-col gap-2 border-b border-[#EEF4EA] px-5 py-5 sm:px-[30px] sm:py-6">
+        <h2 className="m-0 text-2xl font-black tracking-[-0.5px] sm:text-[26px]">{s?.topic ?? "상담 요청"}</h2>
+        <span className="text-[15px] text-[#4D6157]">
+          {c.classLabel ? `${c.classLabel} ` : ""}
+          {c.studentName} 학부모 · 접수 {formatCaseTime(c.createdAt)}
+        </span>
+        {(shareLabel || fresh.length > 0) && (
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] font-bold">
+            {shareLabel && (
+              <button
+                type="button"
+                aria-expanded={showShare}
+                onClick={() => setShowShare(!showShare)}
+                className={
+                  `inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-left max-[761px]:min-h-11 ${FOCUS} ` +
+                  (c.transferredAt ? "bg-[#4B3A84] text-white" : "bg-[#EFEAFB] text-[#4B3A84]")
+                }
               >
-                <Icon name="share" size={18} />
-                {SHARE_TARGETS[t].who}과 공유함 · {formatCaseTime(at)}
-                {/* Level 3 은 분류 직후 교장·교감에게도 자동으로 보인다 (0013) */}
-                {t === "ADMIN" && (c.risk?.level ?? 1) >= 3 && " (Level 3 · 자동)"}
-                {/* Level 2·3 은 분류 직후 민원대응팀에 자동으로 보인다 (0012) */}
-                {t === "MANAGER" && !c.transferredAt && (c.risk?.level ?? 1) >= 2 && " (Level 2·3 · 자동)"}
-              </span>
-            ) : null,
-          )}
-          {c.transferredAt && (
-            <span className="inline-flex items-center gap-2 rounded-xl bg-[#4B3A84] px-3.5 py-2 text-sm font-bold text-white">
-              <Icon name="send" size={18} />
-              민원대응팀으로 이관함 · {formatCaseTime(c.transferredAt)}
-            </span>
-          )}
-          {fresh.length > 0 && (
-            <button
-              type="button"
-              onClick={() => notesRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })}
-              className="inline-flex min-h-9 items-center gap-2 rounded-xl border-[1.5px] border-[#4B3A84] bg-white px-3.5 py-1.5 text-sm font-bold text-[#4B3A84] outline-offset-2 outline-[#3F8A2E] focus-visible:outline-3"
-            >
-              <Icon name="message" size={18} />새 메모 {fresh.length}건 보기
-            </button>
-          )}
-        </div>
+                <Icon name={c.transferredAt ? "send" : "share"} size={15} />
+                {shareLabel}
+                <Chevron open={showShare} />
+              </button>
+            )}
+            {fresh.length > 0 && (
+              <button
+                type="button"
+                onClick={() => notesRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border-[1.5px] border-[#4B3A84] bg-white px-2.5 text-[#4B3A84] max-[761px]:min-h-11 ${FOCUS}`}
+              >
+                <Icon name="message" size={15} />새 메모 {fresh.length}건 보기
+              </button>
+            )}
+          </div>
+        )}
+        {/* 언제, 어떻게 공유됐는지는 눌렀을 때만 */}
+        {showShare && (
+          <ul className="m-0 flex list-none flex-col gap-1 rounded-xl bg-[#F7F4FD] px-4 py-3 text-[13px] text-body">
+            {(
+              [
+                ["MANAGER", c.sharedManagerAt],
+                ["ADMIN", c.sharedAdminAt],
+              ] as [ShareTarget, string | null][]
+            ).map(
+              ([t, at]) =>
+                at && (
+                  <li key={t}>
+                    {SHARE_TARGETS[t].who}과 공유 · {formatCaseTime(at)}
+                    {/* Level 2·3 은 민원대응팀에(0012), Level 3 은 교장·교감에게도(0013) 분류 직후 자동으로 보인다 */}
+                    {(c.risk?.level ?? 1) >= (t === "ADMIN" ? 3 : 2) && ` · Level ${c.risk?.level} 자동 공유`}
+                  </li>
+                ),
+            )}
+            {c.transferredAt && <li>민원대응팀으로 이관 · {formatCaseTime(c.transferredAt)}</li>}
+          </ul>
+        )}
       </div>
 
-      {s ? (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4 px-5 py-6 sm:px-[30px]">
-          <Box full tone="soft" icon="fileText" label="있었던 일 (학부모가 확인한 사실)" labelClass="text-ok-fg" text={s.facts} large />
-          <Box icon="heart" label="학부모가 특히 우려하는 부분" labelClass="text-[#4B3A84]" text={s.interpretation} />
-          <Box icon="chat" label="학부모 요청사항" labelClass="text-warn-fg" text={s.requests} />
-          <Box full tone="dashed" icon="search" label="아직 확인되지 않은 부분" labelClass="text-body" text={s.unknowns} />
-          {s.guidance && (
-            <Box full icon="info" label="AI 안내 내용 (상담 중 AI가 학부모님께 안내한 것)" labelClass="text-body" text={s.guidance} />
+      <div className="flex flex-col gap-5 px-5 py-5 sm:px-[30px] sm:py-6">
+        {s ? (
+          <dl className="m-0 flex flex-col divide-y divide-[#E8EFE4] rounded-2xl border border-line px-5">
+            <Row icon="fileText" label="있었던 일" tone="text-ok-fg" text={s.facts} />
+            <Row icon="heart" label="우려하는 부분" tone="text-[#4B3A84]" text={s.interpretation} />
+            <Row icon="chat" label="요청사항" tone="text-warn-fg" text={s.requests} />
+            <Row icon="search" label="확인되지 않은 부분" tone="text-body" text={s.unknowns} />
+          </dl>
+        ) : (
+          <p className="m-0 text-body">요약을 불러오지 못했어요.</p>
+        )}
+
+        {c.notes.length > 0 && (
+          <div ref={notesRef}>
+            <ShareNotes c={c} fresh={fresh}>
+              {notePanel}
+            </ShareNotes>
+          </div>
+        )}
+
+        {c.reply ? (
+          <SentReply c={c} canAdd={canAddReply(c, role)} />
+        ) : canWriteReply(c, role) ? (
+          <>
+            {mode === "admin" && (
+              <p className="m-0 flex items-center gap-2 rounded-2xl bg-[#F5F2FD] px-5 py-3 text-[15px] text-[#4B3A84]">
+                <Icon name="send" size={18} />
+                담임 선생님이 이관한 문의예요. 답변은 민원대응팀이 보내요.
+              </p>
+            )}
+            <ReplyComposer c={c} />
+          </>
+        ) : canReply(c.status) ? (
+          <p className="m-0 flex items-center gap-2 rounded-2xl bg-bg-soft px-5 py-3.5 text-[15px] text-body">
+            <Icon name="clock" size={18} />
+            {c.transferredAt
+              ? mode === "teacher"
+                ? "민원대응팀으로 이관했어요. 답변은 민원대응팀이 보내요."
+                : "민원대응팀이 답변을 준비하고 있어요."
+              : "담임 선생님이 답변을 준비하고 있어요."}
+          </p>
+        ) : null}
+
+        {/* 담임 본인을 문제 삼는 아동학대·폭력·성폭력 주장 (0011). 0013 부터 Level 3 이라 교장·교감에게 자동 공유됨 (예외 없음, 사용자 결정 2026-12-02) */}
+        {mode === "teacher" && c.risk?.teacherClaim && !c.reply && (
+          <p className="m-0 flex items-start gap-2 rounded-2xl border border-[#D9D0F2] bg-[#F5F2FD] px-4 py-3 text-sm leading-[1.6] text-[#4B3A84]">
+            <Icon name="share" size={16} />
+            {c.sharedAdminAt
+              ? "담임 선생님 본인을 문제 삼는 주장이 담긴 문의예요. 교장·교감 선생님께도 자동으로 보여, 학교가 함께 대응할 수 있어요(교원지위법상 교육감 의견 제출 등)."
+              : "교장·교감 선생님과 공유하면 학교가 함께 대응할 수 있어요(교원지위법상 교육감 의견 제출 등)."}
+          </p>
+        )}
+
+        {/* 닫혀 있으면 버튼만 한 줄에, 누르면 그 칸만 아래로 펼쳐진다 */}
+        {(targets.length > 0 || transferable || (c.notes.length === 0 && notePanel)) && (
+          <div className="flex flex-wrap gap-2.5">
+            {targets.length > 0 && <SharePanel c={c} targets={targets} asManager={mode === "admin"} />}
+            {transferable && <TransferPanel c={c} />}
+            {c.notes.length === 0 && notePanel}
+          </div>
+        )}
+
+        {/* 참고 내용은 접어 두고 필요할 때만 펼친다 */}
+        <div className="flex flex-col divide-y divide-[#E8EFE4] rounded-2xl border border-line bg-[#FAFCF8]">
+          <Fold icon="info" title="AI 분류" brief={riskBrief(c.risk)}>
+            <RiskBox c={c} cases={cases} />
+          </Fold>
+          {s?.guidance && (
+            <Fold icon="chat" title="AI 안내 내용" brief="상담 중 AI가 학부모님께 안내한 것">
+              <p className="m-0 text-[15px] leading-[1.7] whitespace-pre-wrap">{s.guidance}</p>
+            </Fold>
           )}
+          <Fold icon="book" title="관련 학교 자료" brief="비슷한 규정·안내 찾아보기">
+            <RelatedDocs caseId={c.id} mode={mode} />
+          </Fold>
         </div>
-      ) : (
-        <p className="m-0 px-[30px] py-6 text-body">요약을 불러오지 못했어요.</p>
-      )}
-
-      <RiskBox c={c} cases={cases} mode={mode} />
-      <RelatedDocs caseId={c.id} mode={mode} />
-      {/* 교사: 관련 학교 자료 칸과 그 아래(답변 작성·보낸 답변 등)를 24px 띄운다 */}
-      {mode === "teacher" && <div className="h-6" />}
-
-      {c.notes.length > 0 && (
-        <div ref={notesRef}>
-          <ShareNotes c={c} fresh={fresh} />
-        </div>
-      )}
-
-      {c.reply ? (
-        <SentReply c={c} />
-      ) : canWriteReply(c, role) ? (
-        <>
-          {mode === "admin" && (
-            <p className="m-0 mx-5 mb-3 flex items-center gap-2 rounded-2xl bg-[#F5F2FD] px-5 py-3 text-[15px] text-[#4B3A84] sm:mx-[30px]">
-              <Icon name="send" size={18} />
-              담임 선생님이 민원대응팀으로 이관한 문의예요. 답변은 민원대응팀이 학부모님께 보내요.
-            </p>
-          )}
-          <ReplyComposer c={c} />
-        </>
-      ) : c.transferredAt && canReply(c.status) ? (
-        <p className="m-0 mx-5 mb-6 flex items-center gap-2 rounded-2xl bg-bg-soft px-5 py-4 text-[15px] text-body sm:mx-[30px]">
-          <Icon name="clock" size={18} />
-          {mode === "teacher"
-            ? "민원대응팀으로 이관했어요. 답변은 민원대응팀이 학부모님께 보내요."
-            : "민원대응팀이 답변을 준비하고 있어요."}
-        </p>
-      ) : mode === "admin" ? (
-        <p className="m-0 mx-5 mb-6 flex items-center gap-2 rounded-2xl bg-bg-soft px-5 py-4 text-[15px] text-body sm:mx-[30px]">
-          <Icon name="clock" size={18} />
-          담임 선생님이 답변을 준비하고 있어요. 답변은 담임 선생님이 학부모님께 보내요.
-        </p>
-      ) : null}
-
-      {/* 담임 본인을 문제 삼는 아동학대·폭력·성폭력 주장 (0011). 0013 부터 Level 3 이라 교장·교감에게 자동 공유됨 (예외 없음, 사용자 결정 2026-12-02) */}
-      {mode === "teacher" && c.risk?.teacherClaim && !c.reply && (
-        <p className="mx-5 mt-5 mb-0 flex items-start gap-2 rounded-2xl border border-[#D9D0F2] bg-[#F5F2FD] px-4 py-3 text-sm leading-[1.6] text-[#4B3A84] sm:mx-[30px]">
-          <Icon name="share" size={16} />
-          {c.sharedAdminAt
-            ? "담임 선생님 본인을 문제 삼는 주장이 담긴 문의예요. 교장·교감 선생님께도 자동으로 보여, 학교가 함께 대응할 수 있어요(교원지위법상 교육감 의견 제출 등)."
-            : "교장·교감 선생님과 공유하면 학교가 함께 대응할 수 있어요(교원지위법상 교육감 의견 제출 등)."}
-        </p>
-      )}
-      {targets.length > 0 && <SharePanel c={c} targets={targets} asManager={mode === "admin"} />}
-      {mode === "teacher" && canTransfer(c, "TEACHER") && <TransferPanel c={c} />}
-      {mode === "admin" && <NotePanel c={c} targets={noteTargets(c, viewerRole)} />}
+      </div>
 
       <div className="flex items-center gap-2 border-t border-[#EEF4EA] bg-[#FAFCF8] px-5 py-3.5 text-xs text-muted sm:px-[30px]">
         <Icon name="lock" size={14} />
@@ -386,28 +190,191 @@ export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases
   );
 }
 
-function SentReply({ c }: { c: InboxCase }) {
-  const r = c.reply!;
+const FOCUS = "outline-offset-2 outline-[#3F8A2E] focus-visible:outline-3";
+// 답변 다음으로 하는 일(공유·이관·메모)의 버튼
+const SUB_BUTTON = `inline-flex min-h-11 items-center gap-2 rounded-xl border-[1.5px] border-[#CFC2EE] bg-white px-4 text-[15px] font-bold text-[#4B3A84] ${FOCUS}`;
+
+function Chevron({ open }: { open: boolean }) {
   return (
-    <section aria-label="보낸 답변" className="mx-5 mb-6 flex flex-col gap-2.5 rounded-2xl border border-[#CFE3C4] bg-[#F6FAF2] px-5 py-[18px] sm:mx-[30px]">
-      <span className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="flex items-center gap-2 text-[15px] text-ok-fg">
-          <Icon name="send" size={18} />
-          보낸 답변 · {r.authorName}
-        </strong>
-        <span className="text-xs text-muted">{formatCaseTime(r.createdAt)}</span>
-      </span>
-      <p className="m-0 text-[15px] leading-[1.8] whitespace-pre-wrap">{r.body}</p>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={"flex-none " + (open ? "rotate-180" : "")}>
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+// 요약 한 줄 (넓은 화면: 왼쪽 이름, 오른쪽 내용)
+function Row({ icon, label, tone, text }: { icon: IconName; label: string; tone: string; text: string }) {
+  if (!text?.trim()) return null;
+  return (
+    <div className="grid gap-1 py-3.5 sm:grid-cols-[150px_minmax(0,1fr)] sm:gap-3">
+      <dt className={`flex items-start gap-2 text-sm leading-[1.7] font-bold ${tone}`}>
+        <span className="flex pt-1">
+          <Icon name={icon} size={16} />
+        </span>
+        {label}
+      </dt>
+      <dd className="m-0 text-base leading-[1.7] whitespace-pre-wrap">{text}</dd>
+    </div>
+  );
+}
+
+// 접어 두는 칸. 처음 펼칠 때 내용을 만든다 (관련 자료 검색은 펼쳤을 때만 한다)
+function Fold({ icon, title, brief, children }: { icon: IconName; title: string; brief: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [used, setUsed] = useState(false);
+  return (
+    <section aria-label={title}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(!open);
+          setUsed(true);
+        }}
+        className={`flex min-h-12 w-full items-center gap-2 rounded-2xl px-4 py-2 text-left text-sm sm:px-5 ${FOCUS}`}
+      >
+        <span className="flex flex-none text-body">
+          <Icon name={icon} size={16} />
+        </span>
+        <strong className="flex-none text-body">{title}</strong>
+        <span className="min-w-0 flex-1 text-[13px] text-muted">{brief}</span>
+        <Chevron open={open} />
+      </button>
+      {used && (
+        <div hidden={!open} className="px-4 pb-4 sm:px-5">
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// 접힌 AI 분류 칸에 보이는 한 줄
+function riskBrief(r: Risk | null) {
+  if (!r) return "준비하고 있어요";
+  return [
+    `Level ${r.level} · ${LEVEL_LABEL[r.level] ?? ""}`,
+    specialLabels(r).length > 0 && "특이민원 후보",
+    r.repeatOf && (r.repeatCount >= 2 ? `반복 ${r.repeatCount}번째` : "반복 문의"),
+    r.repeatOf && r.repeatHasReply && "이전 답변 있음",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// 보낸 답변 + 추가 답변. 보낸 답변은 고치지 않고 아래에 덧붙인다 (0019)
+function SentReply({ c, canAdd }: { c: InboxCase; canAdd: boolean }) {
+  return (
+    <section aria-label="보낸 답변" className="flex flex-col gap-3 rounded-2xl border border-[#CFE3C4] bg-[#F6FAF2] px-5 py-[18px]">
+      {c.replies.map((r, i) => (
+        <div key={r.createdAt + i} className={"flex flex-col gap-2 " + (i ? "border-t border-[#DCE9D4] pt-3" : "")}>
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="flex items-center gap-2 text-[15px] text-ok-fg">
+              <Icon name="send" size={18} />
+              {i ? "추가 답변" : "보낸 답변"} · {r.authorName}
+            </strong>
+            <span className="text-xs text-muted">{formatCaseTime(r.createdAt)}</span>
+          </span>
+          <p className="m-0 text-[15px] leading-[1.8] whitespace-pre-wrap">{r.body}</p>
+        </div>
+      ))}
       <span className={"flex items-center gap-1.5 text-sm font-bold " + (c.status === "CLOSED" ? "text-ok-fg" : "text-muted")}>
         <Icon name={c.status === "CLOSED" ? "circleCheck" : "clock"} size={16} />
         {c.status === "CLOSED" ? "학부모님이 ‘답변 잘 받았어요’를 눌렀어요" : "학부모님이 아직 답변을 확인하지 않았어요"}
       </span>
+      {/* key: 하나 보내면 입력칸을 비우고 닫는다 */}
+      {canAdd && <ExtraReply key={c.replies.length} c={c} />}
     </section>
+  );
+}
+
+// [추가 답변 보내기] 첫 답변을 맡은 쪽만, 학부모가 확인하기 전까지, 2번까지
+function ExtraReply({ c }: { c: InboxCase }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [body, setBody] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [sending, start] = useTransition();
+  const left = EXTRA_REPLY_MAX + 1 - c.replies.length;
+
+  function send() {
+    setError(null);
+    start(async () => {
+      const res = await addReply(c.id, body);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      router.refresh();
+    });
+  }
+
+  if (!open) {
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className={`inline-flex min-h-11 items-center gap-2 rounded-xl border-[1.5px] border-[#9CCB84] bg-white px-4 text-[15px] font-bold text-ok-fg ${FOCUS}`}
+        >
+          <Icon name="pencil" size={18} />
+          추가 답변 보내기
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2.5 border-t border-[#DCE9D4] pt-3">
+      <label className="flex flex-col gap-1.5 text-sm font-bold text-ok-fg">
+        추가 답변
+        <textarea
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          maxLength={REPLY_MAX}
+          rows={5}
+          disabled={sending}
+          placeholder="예) 앞서 드린 답변에서 날짜를 바로잡습니다. 상담 주간은 12월 8일부터예요."
+          className="w-full resize-y rounded-xl border-[1.5px] border-[#D6E5CF] bg-white px-4 py-3 text-[15px] leading-[1.8] font-normal text-ink outline-leaf"
+        />
+      </label>
+      <p className="m-0 text-[13px] leading-[1.6] text-muted">
+        먼저 보낸 답변은 그대로 두고 아래에 덧붙여요. {left === 1 ? "이번이 마지막 추가 답변이에요" : `${left}번까지 보낼 수 있어요`}. 보낸 뒤에는 고칠 수 없어요.
+      </p>
+      {error && (
+        <p role="alert" className="m-0 rounded-xl bg-danger-bg px-4 py-3 text-sm font-medium text-danger-fg">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2.5">
+        <button
+          type="button"
+          onClick={send}
+          disabled={sending || !body.trim()}
+          className={`inline-flex min-h-[50px] items-center gap-2 rounded-xl bg-deep-green px-[22px] text-base font-bold text-white disabled:opacity-50 ${FOCUS}`}
+        >
+          <Icon name="send" size={18} />
+          {sending ? "보내는 중…" : "보내기"}
+        </button>
+        {!sending && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              setError(null);
+            }}
+            className="inline-flex min-h-[50px] items-center px-3 text-[15px] text-muted underline underline-offset-4"
+          >
+            취소
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
 // 답변 작성 + AI 답변 초안
 function ReplyComposer({ c }: { c: InboxCase }) {
+  const fieldId = useId();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [body, setBody] = useState("");
@@ -475,11 +442,11 @@ function ReplyComposer({ c }: { c: InboxCase }) {
   const blank = body.match(BLANK_PATTERN)?.[0];
 
   return (
-    <section aria-label="답변 작성" className="flex flex-col gap-3 px-5 pb-[26px] sm:px-[30px]">
+    <section aria-label="답변 작성" className="flex flex-col gap-3">
       {open && (
         <div className="flex flex-col gap-2.5 rounded-2xl border border-[#CFE3C4] bg-bg-soft px-5 py-[18px]">
           <span className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor={`reply-${c.id}`} className="flex items-center gap-2 text-[15px] font-bold text-ok-fg">
+            <label htmlFor={fieldId} className="flex items-center gap-2 text-[15px] font-bold text-ok-fg">
               <Icon name={fromDraft ? "sparkles" : "pencil"} size={18} />
               {fromDraft ? "AI 답변 초안 · 고쳐서 보내 주세요" : "답변 작성"}
             </label>
@@ -488,7 +455,7 @@ function ReplyComposer({ c }: { c: InboxCase }) {
             </span>
           </span>
           <textarea
-            id={`reply-${c.id}`}
+            id={fieldId}
             value={body}
             onChange={(e) => {
               setBody(e.target.value);
@@ -576,43 +543,17 @@ function ReplyComposer({ c }: { c: InboxCase }) {
           onCancel={() => setAsking(null)}
         />
       )}
-      {open && <p className="m-0 text-[13px] text-muted">보낸 답변은 학부모님 화면에 바로 표시되고, 보낸 뒤에는 고칠 수 없어요.</p>}
+      {open && <p className="m-0 text-[13px] text-muted">보낸 답변은 학부모님 화면에 바로 표시되고, 보낸 뒤에는 고칠 수 없어요. 빠뜨린 내용은 추가 답변으로 덧붙일 수 있어요.</p>}
     </section>
   );
 }
 
-// 목록 카드의 작은 표시: 위험도 · 특이민원 후보 · 반복 문의
-function RiskChips({ r }: { r: Risk }) {
-  const lv = levelChip(r);
-  return (
-    <span className="flex flex-wrap gap-1.5">
-      <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold ${lv.tone}`}>
-        <Icon name="info" size={12} />
-        {lv.text}
-      </span>
-      {specialLabels(r).length > 0 && (
-        <span className="inline-flex items-center gap-1 rounded-md bg-[#EFEAFB] px-2 py-0.5 text-xs font-bold text-[#4B3A84]">
-          <Icon name="info" size={12} />
-          특이민원 후보
-        </span>
-      )}
-      {r.repeatOf && (
-        <span className="inline-flex items-center gap-1 rounded-md bg-warn-bg px-2 py-0.5 text-xs font-bold text-warn-fg">
-          <Icon name="clock" size={12} />
-          반복 문의{r.repeatCount >= 2 ? ` · ${r.repeatCount}번째` : ""}{r.repeatHasReply ? " · 이전 답변 있음" : ""}
-        </span>
-      )}
-    </span>
-  );
-}
-
 // 상세의 AI 분류 상자 (참고용). 학부모에게는 보이지 않고, 알림·자동 배정은 하지 않는다.
-function RiskBox({ c, cases, mode }: { c: InboxCase; cases: InboxCase[]; mode: Mode }) {
+function RiskBox({ c, cases }: { c: InboxCase; cases: InboxCase[] }) {
   const r = c.risk;
   if (!r) {
     return (
-      <p className="m-0 mx-5 mt-5 flex items-center gap-2 text-[13px] text-muted sm:mx-[30px]">
-        <Icon name="clock" size={14} />
+      <p className="m-0 text-[13px] text-muted">
         AI 분류(위험도·반복 문의)를 준비하고 있어요. 잠시 후 다시 열어 보세요.
       </p>
     );
@@ -621,24 +562,8 @@ function RiskBox({ c, cases, mode }: { c: InboxCase; cases: InboxCase[]; mode: M
   const signals = signalLabels(r);
   const specials = specialLabels(r);
   const legals = legalLabels(r);
-  const autoTo = [r.level >= 2 && "민원대응팀", r.level >= 3 && "교장·교감 선생님"].filter(Boolean).join("·");
   return (
-    <section
-      aria-label="AI 분류 (참고용)"
-      className={
-        "mx-5 mt-5 flex flex-col gap-2 rounded-2xl border border-line bg-[#FAFCF8] px-5 py-4 sm:mx-[30px]"
-      }
-    >
-      <span className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="flex items-center gap-2 text-sm text-body">
-          <Icon name="info" size={16} />
-          AI 분류 · 참고용 — Level {r.level} · {LEVEL_LABEL[r.level]}
-          {repeatEscalated(r) && " · 반복 문의"}
-        </strong>
-        <span className="text-xs text-muted">
-          학부모님께는 보이지 않아요 · {autoTo ? `${autoTo}에도 자동으로 보여요` : "담임 선생님만 봐요"}
-        </span>
-      </span>
+    <div className="flex flex-col gap-2">
       {r.reason && <p className="m-0 text-[15px] leading-[1.7]">{r.reason}</p>}
       {specials.length > 0 && (
         <p className="m-0 rounded-xl bg-[#F5F2FD] px-3.5 py-2.5 text-[13px] leading-[1.6] text-[#4B3A84]">
@@ -674,7 +599,7 @@ function RiskBox({ c, cases, mode }: { c: InboxCase; cases: InboxCase[]; mode: M
       {/* 이전 문의와 그때 보낸 답변을 바로 확인 (기획안 10-C "이전 상담 확인", 2026-11-29) — 내가 볼 수 있는 문의일 때만 */}
       {prev && (
         <details className="rounded-xl border border-[#F0DDB8] bg-white px-3.5 py-2.5 text-[13px]">
-          <summary className={"cursor-pointer font-bold text-warn-fg" + (mode === "teacher" ? " max-[761px]:py-3" : "")}>이전 문의와 학교 답변 보기</summary>
+          <summary className="cursor-pointer font-bold text-warn-fg max-[761px]:py-3.5">이전 문의와 학교 답변 보기</summary>
           <div className="mt-2.5 flex flex-col gap-2 leading-[1.7] text-ink">
             {prev.summary && (
               <>
@@ -686,21 +611,24 @@ function RiskBox({ c, cases, mode }: { c: InboxCase; cases: InboxCase[]; mode: M
                 </p>
               </>
             )}
-            {prev.reply ? (
-              <div className="rounded-lg bg-[#F6FAF2] px-3 py-2">
-                <strong className="text-ok-fg">
-                  보낸 답변 · {prev.reply.authorName} · {formatCaseTime(prev.reply.createdAt)}
-                  {prev.status === "CLOSED" && " · 학부모님 확인함"}
-                </strong>
-                <p className="m-0 mt-1 whitespace-pre-wrap">{prev.reply.body}</p>
-              </div>
+            {prev.replies.length > 0 ? (
+              prev.replies.map((r, i) => (
+                <div key={r.createdAt + i} className="rounded-lg bg-[#F6FAF2] px-3 py-2">
+                  <strong className="text-ok-fg">
+                    {i ? "추가 답변" : "보낸 답변"} · {r.authorName} · {formatCaseTime(r.createdAt)}
+                    {i === prev.replies.length - 1 && prev.status === "CLOSED" && " · 학부모님 확인함"}
+                  </strong>
+                  <p className="m-0 mt-1 whitespace-pre-wrap">{r.body}</p>
+                </div>
+              ))
             ) : (
               <p className="m-0 text-muted">이전 문의에는 아직 보낸 답변이 없어요.</p>
             )}
           </div>
         </details>
       )}
-    </section>
+      <p className="m-0 text-xs text-muted">AI가 분류한 참고용이에요. 학부모님께는 보이지 않아요.</p>
+    </div>
   );
 }
 
@@ -721,46 +649,36 @@ function RelatedDocs({ caseId, mode }: { caseId: string; mode: Mode }) {
 
   if (docs === null) {
     return (
-      <p className="m-0 mx-5 mt-4 flex items-center gap-2 text-[13px] text-muted sm:mx-[30px]">
+      <p className="m-0 flex items-center gap-2 text-[13px] text-muted">
         <Icon name="search" size={14} />
         관련 학교 자료를 찾고 있어요…
       </p>
     );
   }
-  if (!docs.length) return null;
+  if (!docs.length) return <p className="m-0 text-[13px] text-muted">이 문의와 비슷한 학교 자료가 없어요.</p>;
   return (
-    <section aria-label="관련 학교 자료" className="mx-5 mt-4 flex flex-col gap-2 rounded-2xl border border-[#D6E5CF] bg-white px-5 py-4 sm:mx-[30px]">
-      <span className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="flex items-center gap-2 text-sm text-ok-fg">
-          <Icon name="book" size={16} />
-          관련 학교 자료
-        </strong>
-        <span className="text-xs text-muted">요약과 비슷한 자료를 찾은 것이에요 · 참고용</span>
-      </span>
+    <div className="flex flex-col gap-2">
       {docs.map((d) => (
-        <div key={d.documentId} className="flex flex-col gap-1 rounded-xl bg-bg-soft px-4 py-3">
+        <div key={d.documentId} className="flex flex-col gap-1 rounded-xl bg-white px-4 py-3">
           <span className="flex flex-wrap items-center gap-2 text-[13px]">
             <strong className="text-ink">{d.title}</strong>
             {d.isSample && <span className="text-muted">(시연용 가상 자료)</span>}
-            <a href={`/${mode}/documents/${d.documentId}`} className={
-                "font-bold text-deep-green underline underline-offset-4" +
-                (mode === "teacher" ? " max-[761px]:inline-flex max-[761px]:min-h-11 max-[761px]:items-center" : "")
-              }
-            >
+            <a href={`/${mode}/documents/${d.documentId}`} className="font-bold text-deep-green underline underline-offset-4 max-[761px]:inline-flex max-[761px]:min-h-11 max-[761px]:items-center">
               원문 보기
             </a>
           </span>
           <p className="m-0 line-clamp-3 text-[13px] leading-[1.6] whitespace-pre-wrap text-body">{d.excerpt}</p>
         </div>
       ))}
-    </section>
+      <p className="m-0 text-xs text-muted">요약과 비슷한 자료를 찾은 참고용이에요.</p>
+    </div>
   );
 }
 
 // 교직원끼리 남긴 공유 메모 (학부모에게는 보이지 않음 — DB RLS)
-function ShareNotes({ c, fresh }: { c: InboxCase; fresh: ShareNote[] }) {
+function ShareNotes({ c, fresh, children }: { c: InboxCase; fresh: ShareNote[]; children: ReactNode }) {
   return (
-    <section aria-label="공유 메모" className="mx-5 mb-5 flex flex-col gap-2 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4 sm:mx-[30px]">
+    <section aria-label="공유 메모" className="flex flex-col gap-2 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4">
       <span className="flex items-center gap-2 text-sm font-bold text-[#4B3A84]">
         <Icon name="share" size={16} />
         공유 메모 · 교직원만 볼 수 있어요
@@ -774,12 +692,14 @@ function ShareNotes({ c, fresh }: { c: InboxCase; fresh: ShareNote[] }) {
           <p className="m-0 text-[15px] leading-[1.7] whitespace-pre-wrap">{n.note}</p>
         </div>
       ))}
+      {children}
     </section>
   );
 }
 
 // [관리자와 공유] 담임: 민원대응팀·교장교감 중 선택 / 민원대응팀: 교장·교감에게. 메모는 선택.
 function SharePanel({ c, targets, asManager }: { c: InboxCase; targets: ShareTarget[]; asManager: boolean }) {
+  const fieldId = useId();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<ShareTarget>(targets[0]);
@@ -807,20 +727,20 @@ function SharePanel({ c, targets, asManager }: { c: InboxCase; targets: ShareTar
   }
 
   return (
-    <section aria-label="관리자와 공유" className="flex flex-col gap-3 px-5 pb-[26px] sm:px-[30px]">
+    <section aria-label="관리자와 공유" className={open ? "basis-full" : ""}>
       {!open ? (
         <div>
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="inline-flex min-h-[50px] items-center gap-2 rounded-xl border-[1.5px] border-[#CFC2EE] bg-white px-[22px] text-base font-bold text-[#4B3A84]"
+            className={SUB_BUTTON}
           >
             <Icon name="share" size={18} />
             {asManager ? "교장·교감 선생님께 공유" : "관리자와 공유"}
           </button>
         </div>
       ) : (
-        <div className="flex flex-col gap-3 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4">
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4 max-[761px]:px-4">
           {targets.length > 1 ? (
             <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
               <legend className="mb-2 text-[15px] font-bold text-[#4B3A84]">누구와 공유할까요?</legend>
@@ -835,7 +755,7 @@ function SharePanel({ c, targets, asManager }: { c: InboxCase; targets: ShareTar
                   >
                     <input
                       type="radio"
-                      name={`share-${c.id}`}
+                      name={fieldId}
                       checked={chosen === t}
                       onChange={() => setTarget(t)}
                       className="accent-[#4B3A84]"
@@ -932,21 +852,20 @@ function TransferPanel({ c }: { c: InboxCase }) {
   }
 
   return (
-    <section aria-label="민원대응팀으로 이관" className="flex flex-col gap-3 px-5 pb-[26px] sm:px-[30px]">
+    <section aria-label="민원대응팀으로 이관" className={open ? "basis-full" : ""}>
       {!open ? (
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="inline-flex min-h-[50px] items-center gap-2 rounded-xl border-[1.5px] border-[#CFC2EE] bg-white px-[22px] text-base font-bold text-[#4B3A84]"
+            className={SUB_BUTTON}
           >
             <Icon name="send" size={18} />
             민원대응팀으로 이관
           </button>
-          <span className="text-[13px] text-muted">답변을 민원대응팀이 맡아요. 선생님은 계속 내용을 볼 수 있어요.</span>
         </div>
       ) : (
-        <div className="flex flex-col gap-3 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4">
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4 max-[761px]:px-4">
           <span className="text-[15px] font-bold text-[#4B3A84]">민원대응팀으로 이관해요</span>
           <label className="flex flex-col gap-1.5 text-sm font-bold text-body">
             메모 (선택) · 민원대응팀께 남길 말
@@ -960,7 +879,7 @@ function TransferPanel({ c }: { c: InboxCase }) {
             />
           </label>
           <p className="m-0 text-[13px] leading-[1.6] text-muted">
-            이관하면 학부모님께 보내는 답변은 민원대응팀이 써요. 학부모님 화면에는 민원대응팀의 답변으로 보여요.
+            이관하면 답변은 민원대응팀이 써요. 선생님은 계속 내용을 볼 수 있고, 학부모님 화면에는 민원대응팀의 답변으로 보여요.
           </p>
           {error && (
             <p role="alert" className="m-0 rounded-xl bg-danger-bg px-4 py-3 text-sm font-medium text-danger-fg">
@@ -1040,12 +959,18 @@ function InlineConfirm({
   );
 }
 
-// [메모 남기기] 교장·교감 → 담임 / 민원대응팀, 민원대응팀 → 담임 / 교장·교감(공유된 문의).
-// 교장·교감이 민원대응팀 앞으로 남기면 민원대응팀에도 이 문의를 공유한다.
-function NotePanel({ c, targets }: { c: InboxCase; targets: NoteTarget[] }) {
+// [메모 남기기]·[답장하기] 교장·교감 → 담임/민원대응팀, 민원대응팀 → 담임/교장·교감, 담임 → 민원대응팀/교장·교감 (0018).
+// 교장·교감이 민원대응팀 앞으로 남기면 민원대응팀에도 이 문의를 공유한다. 나머지는 이미 공유된 상대에게만.
+function NotePanel({ c, targets, viewerRole }: { c: InboxCase; targets: NoteTarget[]; viewerRole: string }) {
+  const fieldId = useId();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [target, setTarget] = useState<NoteTarget>("TEACHER");
+  // 나에게 온 마지막 메모가 있으면 보낸 사람에게 답장하는 것으로 시작한다 (보내기 전에 바꿀 수 있다)
+  const received = c.notes.findLast((n) => n.target === viewerRole);
+  const sender = received && targets.find((t) => received.authorName.includes(NOTE_TO[t]));
+  const label = received ? "답장하기" : "메모 남기기";
+  const [picked, setTarget] = useState<NoteTarget | null>(null);
+  const target = picked && targets.includes(picked) ? picked : (sender ?? targets[0]);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
@@ -1060,25 +985,32 @@ function NotePanel({ c, targets }: { c: InboxCase; targets: NoteTarget[] }) {
       }
       setOpen(false);
       setNote("");
+      setTarget(null);
       router.refresh();
     });
   }
 
   return (
-    <section aria-label="메모 남기기" className="flex flex-col gap-3 px-5 pb-[26px] sm:px-[30px]">
+    <section aria-label="메모 남기기" className={open ? "basis-full" : ""}>
       {!open ? (
         <div>
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="inline-flex min-h-[50px] items-center gap-2 rounded-xl border-[1.5px] border-[#CFC2EE] bg-white px-[22px] text-base font-bold text-[#4B3A84]"
+            className={SUB_BUTTON}
           >
             <Icon name="pencil" size={18} />
-            메모 남기기
+            {label}
           </button>
         </div>
       ) : (
-        <div className="flex flex-col gap-3 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4">
+        <div
+          // 공유 메모 상자 안에서는 상자를 겹치지 않고 줄 하나로 나눈다
+          className={
+            "flex flex-col gap-3 " +
+            (c.notes.length > 0 ? "mt-1 border-t border-[#DDD3F3] pt-4" : "rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4 max-[761px]:px-4")
+          }
+        >
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
             <legend className="mb-2 text-[15px] font-bold text-[#4B3A84]">누구에게 남길까요?</legend>
             <div className="flex flex-wrap gap-2">
@@ -1092,7 +1024,7 @@ function NotePanel({ c, targets }: { c: InboxCase; targets: NoteTarget[] }) {
                 >
                   <input
                     type="radio"
-                    name={`note-${c.id}`}
+                    name={fieldId}
                     checked={target === t}
                     onChange={() => setTarget(t)}
                     className="accent-[#4B3A84]"
@@ -1109,7 +1041,7 @@ function NotePanel({ c, targets }: { c: InboxCase; targets: NoteTarget[] }) {
               onChange={(e) => setNote(e.target.value)}
               maxLength={1000}
               rows={3}
-              placeholder="예) 학부모님과 통화하기 전에 지도 기록을 함께 확인해 주세요."
+              placeholder={viewerRole === "TEACHER" ? "예) 확인했어요. 내일 오전에 통화한 뒤 결과를 알려 드릴게요." : "예) 학부모님과 통화하기 전에 지도 기록을 함께 확인해 주세요."}
               className="w-full resize-y rounded-xl border-[1.5px] border-[#D9CFF2] bg-white px-4 py-3 text-[15px] leading-[1.7] font-normal text-ink outline-[#8D78D6]"
             />
           </label>
@@ -1130,7 +1062,7 @@ function NotePanel({ c, targets }: { c: InboxCase; targets: NoteTarget[] }) {
               className="inline-flex min-h-[50px] items-center gap-2 rounded-xl bg-[#4B3A84] px-[22px] text-base font-bold text-white disabled:opacity-50"
             >
               <Icon name="send" size={18} />
-              {saving ? "남기는 중…" : "메모 남기기"}
+              {saving ? "보내는 중…" : "메모 보내기"}
             </button>
             {!saving && (
               <button
@@ -1148,35 +1080,5 @@ function NotePanel({ c, targets }: { c: InboxCase; targets: NoteTarget[] }) {
         </div>
       )}
     </section>
-  );
-}
-
-function Box({
-  icon,
-  label,
-  labelClass,
-  text,
-  full,
-  tone,
-  large,
-}: {
-  icon: IconName;
-  label: string;
-  labelClass: string;
-  text: string;
-  full?: boolean;
-  tone?: "soft" | "dashed";
-  large?: boolean;
-}) {
-  const toneClass =
-    tone === "soft" ? "bg-[#F6FAF2]" : tone === "dashed" ? "border border-dashed border-[#CFE3C4]" : "border border-[#E8EFE4]";
-  return (
-    <div className={`flex flex-col gap-2 rounded-2xl px-5 py-[18px] ${toneClass} ${full ? "col-span-full" : ""}`}>
-      <span className={`flex items-center gap-2 text-sm font-bold ${labelClass}`}>
-        <Icon name={icon} size={16} />
-        {label}
-      </span>
-      <p className={`m-0 leading-[1.7] whitespace-pre-wrap ${large ? "text-base" : "text-[15px]"}`}>{text || "—"}</p>
-    </div>
   );
 }

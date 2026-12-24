@@ -54,6 +54,24 @@ export async function sendReply(caseId: string, body: string): Promise<TeacherAc
   return { ok: true };
 }
 
+// [추가 답변 보내기] 보낸 답변 아래에 덧붙인다 (DB 함수 add_case_reply, 0019). 학부모가 확인하기 전까지, 2번까지.
+export async function addReply(caseId: string, body: string): Promise<TeacherActionResult> {
+  const { supabase } = await requireRole(["TEACHER", "MANAGER"]);
+  if (!UUID.test(caseId)) return { ok: false, error: "문의를 찾을 수 없어요." };
+  const text = body.trim();
+  if (!text) return { ok: false, error: "답변 내용을 입력해 주세요." };
+  if (text.length > REPLY_MAX) return { ok: false, error: `답변은 ${REPLY_MAX}자까지 쓸 수 있어요.` };
+
+  const { error } = await supabase.rpc("add_case_reply", { p_case_id: caseId, p_body: text });
+  if (error) {
+    console.error("[add_case_reply]", error.message);
+    if (error.message.includes("마무리한")) return { ok: false, error: "학부모님이 방금 답변을 확인하고 마무리했어요. 화면을 새로 고쳐 주세요." };
+    if (error.message.includes("2번까지")) return { ok: false, error: "추가 답변은 2번까지 보낼 수 있어요." };
+    return { ok: false, error: "추가 답변을 보내지 못했어요. 잠시 후 다시 시도해 주세요." };
+  }
+  return { ok: true };
+}
+
 // [관리자와 공유] → Case 상태 ESCALATED (DB 함수 escalate_case)
 //   담임: MANAGER(민원대응팀) 또는 ADMIN(교장·교감) / 민원대응팀: ADMIN 만
 //   note: 받는 선생님께 남기는 메모(선택). 교직원만 보고 학부모에게는 보이지 않는다.
@@ -76,13 +94,14 @@ export async function escalateCase(caseId: string, target: ShareTarget, note = "
   return { ok: true };
 }
 
-// [메모 남기기] 공유받은 문의에 메모를 남긴다 (DB 함수 add_case_note, 0016).
+// [메모 남기기] 공유받은 문의에 메모를 남긴다 (DB 함수 add_case_note, 0016·0018).
 //   교장·교감 → 담임(TEACHER)·민원대응팀(MANAGER) / 민원대응팀 → 담임·교장교감(ADMIN, 이미 공유된 문의만)
-// 민원대응팀 앞 메모는 아직 민원대응팀과 공유되지 않은 문의라면 민원대응팀에도 공유된다.
+//   담임 → 민원대응팀·교장교감 (이미 공유된 상대만)
+// 교장·교감이 쓰는 민원대응팀 앞 메모는 아직 민원대응팀과 공유되지 않은 문의라면 민원대응팀에도 공유된다.
 export async function addCaseNote(caseId: string, target: NoteTarget, note: string): Promise<TeacherActionResult> {
-  const { supabase, profile } = await requireRole(["ADMIN", "MANAGER"]);
+  const { supabase, profile } = await requireRole(["ADMIN", "MANAGER", "TEACHER"]);
   if (!UUID.test(caseId)) return { ok: false, error: "문의를 찾을 수 없어요." };
-  if (!["TEACHER", profile.role === "ADMIN" ? "MANAGER" : "ADMIN"].includes(target)) return { ok: false, error: "메모 받을 선생님을 골라 주세요." };
+  if (!["TEACHER", "MANAGER", "ADMIN"].includes(target) || target === profile.role) return { ok: false, error: "메모 받을 선생님을 골라 주세요." };
   const memo = note.trim();
   if (!memo) return { ok: false, error: "메모 내용을 입력해 주세요." };
   if (memo.length > 1000) return { ok: false, error: "메모는 1000자까지 쓸 수 있어요." };

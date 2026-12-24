@@ -260,13 +260,17 @@ function promptFor(
   const previousCases = ((prevCases ?? []) as { created_at: string; final_summary: unknown; case_replies: { body: string; created_at: string }[] | null }[])
     .map((c) => {
       const topic = parseSummary(c.final_summary)?.topic;
-      const reply = [...(c.case_replies ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1)?.body;
+      // 첫 답변 + 추가 답변(0019). 앞부분만 쓴다
+      const reply = [...(c.case_replies ?? [])]
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .map((r, i) => (i ? "(추가 답변) " : "") + r.body.replace(/\s+/g, " ").slice(0, i ? 200 : 400))
+        .join(" ");
       return topic
         ? {
             date: formatMonthDay(c.created_at),
             topic,
-            // 답변은 앞부분만, 아이 이름은 가린다
-            reply: reply ? maskChildName(reply.replace(/\s+/g, " ").slice(0, 400), st?.name) : null,
+            // 아이 이름은 가린다
+            reply: reply ? maskChildName(reply, st?.name) : null,
           }
         : null;
     })

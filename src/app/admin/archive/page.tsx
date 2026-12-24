@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { InboxView } from "@/components/teacher/InboxView";
+import { CaseInbox } from "@/components/teacher/CaseInbox";
 import { TeacherShell } from "@/components/teacher/TeacherShell";
 import { getAdminCases } from "../../teacher/data";
 
@@ -19,21 +19,12 @@ async function Archive() {
 
   return (
     <TeacherShell area="admin" userName={profile.display_name} newCount={unseen} current="archive" archivedCount={archived.length} showDocs={profile.role === "ADMIN"}>
-      <main className="flex flex-col gap-[26px] px-4 pt-[30px] pb-12 sm:px-8">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm text-muted">{roleLabel} · 지난 문의함</span>
-          <h1 className="m-0 text-[26px] font-black tracking-[-0.8px] text-heading sm:text-[32px]">
-            지난 문의 <span className="text-ai-bubble">{archived.length}건</span>
-          </h1>
-          <p className="m-0 text-[15px] text-[#4D6157]">답변을 보낸 지 2일이 지난 공유 문의는 이곳으로 옮겨져요.</p>
-        </div>
-        <InboxView
-          cases={archived}
-          others={cases}
-          mode="admin"
-          viewerRole={profile.role}
-          empty={{ title: "지난 문의가 없어요", body: "답변을 보낸 지 2일이 지나면 문의가 이곳으로 옮겨져요." }}
-        />
+      <main className="px-8 pt-[30px] pb-12 max-[761px]:px-4 max-[761px]:pt-[22px] max-[761px]:pb-10">
+        <span className="block text-sm text-muted">{roleLabel} · 지난 문의함</span>
+        <h1 className="mt-1 mb-[18px] text-[30px] leading-[1.3] font-black tracking-[-0.8px] text-heading max-[761px]:text-[26px]">
+          지난 문의 <span className="text-ai-bubble">{archived.length}건</span>
+        </h1>
+        <CaseInbox archive cases={archived} others={cases} mode="admin" viewerRole={profile.role} />
       </main>
     </TeacherShell>
   );

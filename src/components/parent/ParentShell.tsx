@@ -224,7 +224,7 @@ function SidebarItem({ c, current }: { c: ConversationItem; current: boolean }) 
   const sent = c.status === "CASE_CREATED" || c.status === "CONSENTED";
   // 선생님 답변이 온 상담은 답변 화면으로 바로 간다
   const replied = hasReply(c.caseStatus);
-  const label = c.caseStatus === "CLOSED" ? "상담 완료" : replied ? "선생님 답변 도착" : statusLabel(c.status);
+  const label = c.caseStatus === "CLOSED" ? "상담 완료" : replied ? (c.replyCount > 1 ? "추가 답변 도착" : "선생님 답변 도착") : statusLabel(c.status);
   return (
     <Link
       href={replied && c.caseId ? `/parent/cases/${c.caseId}` : `/parent/chat/${c.id}`}

@@ -25,7 +25,9 @@ async function ReplyPage({ params }: { params: Promise<{ caseId: string }> }) {
   if (!kase) notFound();
 
   const summary = parseSummary(kase.finalSummary);
-  const reply = kase.replies.at(-1) ?? null;
+  // 첫 답변 + 추가 답변 (0019). 진행 상황의 "답변 도착"은 첫 답변 시각
+  const reply = kase.replies[0] ?? null;
+  const extras = kase.replies.slice(1);
   const teacher = kase.classLabel ? `${kase.classLabel} 담임 선생님` : "담임 선생님";
   // 담임이 민원대응팀으로 이관한 문의는 민원대응팀이 답변한다 (0012) — 답변자 이름으로 구분
   const byTeam = !!reply && reply.authorName.includes("민원대응팀");
@@ -54,7 +56,13 @@ async function ReplyPage({ params }: { params: Promise<{ caseId: string }> }) {
         <div className="flex flex-col gap-2">
           <span className="text-sm text-muted">{formatKoreanDateTime(kase.consultedAt)} 상담 · {teacher}께 전달</span>
           <h2 className="m-0 text-[26px] font-black tracking-[-0.8px] text-heading sm:text-[34px]">
-            {reply ? (byTeam ? "학교 민원대응팀의 답변이 도착했어요" : "선생님의 답변이 도착했어요") : "선생님이 확인하고 있어요"}
+            {!reply
+              ? "선생님이 확인하고 있어요"
+              : extras.length > 0 && kase.status === "RESOLVED"
+                ? `${byTeam ? "학교 민원대응팀이" : "선생님이"} 답변을 추가했어요`
+                : byTeam
+                  ? "학교 민원대응팀의 답변이 도착했어요"
+                  : "선생님의 답변이 도착했어요"}
           </h2>
         </div>
 
@@ -113,6 +121,15 @@ async function ReplyPage({ params }: { params: Promise<{ caseId: string }> }) {
             <p className="m-0 px-5 py-[26px] text-base leading-[1.85] whitespace-pre-wrap text-[#1D3D32] sm:px-7 sm:text-[17px]">
               {reply.body}
             </p>
+            {extras.map((r, i) => (
+              <section key={r.createdAt + i} aria-label="추가 답변" className="border-t border-[#E3EEDD] px-5 py-[22px] sm:px-7">
+                <span className="flex flex-wrap items-center gap-2 text-sm text-[#4D6157]">
+                  <strong className="rounded-lg bg-highlight px-2.5 py-1 text-[13px] text-heading">추가 답변{extras.length > 1 ? ` ${i + 1}` : ""}</strong>
+                  {formatKoreanDateTime(r.createdAt)}
+                </span>
+                <p className="m-0 mt-2.5 text-base leading-[1.85] whitespace-pre-wrap text-[#1D3D32] sm:text-[17px]">{r.body}</p>
+              </section>
+            ))}
           </article>
         ) : (
           <div className="flex flex-col gap-2 rounded-3xl border border-dashed border-[#CFE3C4] bg-white px-6 py-8 text-center">

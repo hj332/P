@@ -7,6 +7,7 @@ export type Risk = {
   teacherClaim: boolean; // 담임(교직원) 본인의 아동학대·폭력·성폭력을 문제 삼는 문의 (0011)
   signals: RiskSignal[];
   flags: string[]; // Level 3 사유 (0012)
+  subject: string | null; // 주제 분야 (0010, src/lib/subjects.ts)
   reason: string;
   repeatOf: string | null;
   repeatHasReply: boolean;
@@ -43,7 +44,7 @@ export const isSpecialFlag = (f: string) => f.startsWith("SPECIAL_");
 
 // DESIGN.md 3장: 상태색은 항상 아이콘·라벨과 함께. 목록 카드: 1 초록 · 2 노랑 · 3 주황 — 통계 그래프의 Level 3 은 빨강이지만 카드에는 빨강을 쓰지 않는다 (사용자 결정 2026-12-24) ("고위험 후보" 구분은 0013 에서 없앰)
 export function levelChip(r: Risk) {
-  const tone = r.level >= 3 ? "bg-warn-bg text-warn-fg" : r.level === 2 ? "bg-[#FDF0C4] text-[#6B4700]" : "bg-ok-bg text-ok-fg";
+  const tone = r.level >= 3 ? "bg-[#FBE0C0] text-[#7A3203]" : r.level === 2 ? "bg-[#FDF0C4] text-[#6B4700]" : "bg-ok-bg text-ok-fg";
   return { text: `Level ${r.level} · ${LEVEL_LABEL[r.level] ?? ""}`, tone };
 }
 
@@ -73,6 +74,7 @@ export function parseRisk(row: unknown): Risk | null {
     teacherClaim: !!r.teacher_claim,
     signals: (r.rule_signals as RiskSignal[]) ?? [],
     flags: Array.isArray(r.flags) ? (r.flags as string[]) : [],
+    subject: typeof r.subject === "string" ? r.subject : null,
     reason: (r.reason as string) ?? "",
     repeatOf: (r.repeat_of as string | null) ?? null,
     repeatHasReply: !!r.repeat_has_reply,

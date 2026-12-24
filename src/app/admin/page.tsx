@@ -44,7 +44,7 @@ async function AdminList() {
 
         {stats && stats.periods.length > 0 && (
           <div className="mt-[34px]">
-            <SchoolStats periods={stats.periods} trend={stats.trend} team={team} />
+            <SchoolStats periods={stats.periods} trend={stats.trend} team={team} cases={[...cases, ...archived]} />
           </div>
         )}
       </main>
