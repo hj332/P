@@ -13,7 +13,14 @@ const notoSansKr = Noto_Sans_KR({
 export const metadata: Metadata = {
   title: "온담 AI 상담실",
   description: "충분히 이야기한 뒤, 내가 확인한 내용만 학교에 전달합니다.",
-  icons: { icon: "/brand/logo-badge.svg" },
+  // 옛 브라우저용 favicon.ico 는 src/app/favicon.ico (Next 가 자동으로 연결), 앱 아이콘은 manifest.ts
+  icons: {
+    icon: [
+      { url: "/brand/favicon.svg", type: "image/svg+xml" },
+      { url: "/brand/favicon-32.png", type: "image/png", sizes: "32x32" },
+    ],
+    apple: "/brand/apple-touch-icon.png",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

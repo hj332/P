@@ -550,7 +550,7 @@ function SiteFooter() {
       <div className={`${container} flex flex-wrap justify-between gap-6 py-11 text-sm leading-[1.7]`}>
         <div className="flex flex-col gap-2.5">
           <div className="flex items-center gap-2.5">
-            <LogoMark variant="lime" size={32} />
+            <LogoMark on="dark" size={32} />
             <strong className="text-xl text-white">온담 AI</strong>
           </div>
           <span>溫談 — 따뜻한 공감과 대화로 학교와 가정을 잇는 AI 상담실</span>

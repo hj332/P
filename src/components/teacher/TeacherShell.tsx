@@ -65,7 +65,7 @@ export function TeacherShell({
         className="box-border hidden w-[264px] flex-none flex-col gap-7 bg-deep-green px-[18px] py-[26px] text-[#D9EBDF] lg:flex"
       >
         <Link href="/" className="flex items-center gap-2.5 px-2 text-white">
-          <LogoMark variant="lime" size={36} />
+          <LogoMark on="dark" size={36} />
           <span className="text-[22px] font-black">
             온담 <span className="font-bold text-[#B9E08A]">AI</span>
           </span>

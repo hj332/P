@@ -32,7 +32,7 @@ export function ParentShell({
       <header className="border-b border-[#E3EEDD] bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:gap-4 sm:px-8 sm:py-4">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-            <Link href="/" aria-label="온담 AI 첫 화면" className="flex flex-none">
+            <Link href="/" aria-label="온담 AI 홈" className="flex flex-none">
               <LogoMark size={44} />
             </Link>
             <h1 className="m-0 truncate text-xl font-black tracking-[-0.5px] text-heading sm:text-[28px]">

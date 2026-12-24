@@ -2,14 +2,15 @@
 
 /* 디자인 토큰 — design/DESIGN.md 3장 그대로 */
 :root {
-  --deep-green: #0F4D3A;    /* 브랜드, 주요 버튼, 교사·관리자 사이드바, 로고 바탕 */
+  --deep-green: #0F4D3A;    /* 브랜드, 주요 버튼, 교사·관리자 사이드바, 앱 아이콘 바탕 */
   --ink: #10372B;           /* 본문 진한 텍스트 */
   --heading: #0C3A2C;       /* 큰 제목 */
   --body: #3E5449;          /* 본문 보조 */
   --muted: #5B6E64;         /* 캡션 (흰 배경 대비 4.5:1 이상) */
   --ai-bubble: #2B8256;     /* 온담 AI 메시지 말풍선 (흰 글씨) */
   --parent-bubble: #EAF5E5; /* 학부모 말풍선 (테두리 1.5px var(--deep-green)) */
-  --logo-lime: #C8F080;     /* 로고 소용돌이, 다크 배경 포인트 */
+  --logo-lime: #C8F080;     /* 어두운 배경용 로고, 다크 배경 포인트 */
+  --logo-green: #7DB82F;    /* 밝은 배경용 로고 */
   --leaf: #3F8A2E;          /* 밝은 배경 위 'AI' 강조, 한자 溫·談 */
   --highlight: #DCEFA0;     /* 형광펜 강조 */
   --bg: #FAFDF8;            /* 페이지 바탕 */

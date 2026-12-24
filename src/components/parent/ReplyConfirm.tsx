@@ -17,9 +17,7 @@ export function ReplyConfirm({ caseId, status }: { caseId: string; status: strin
   if (status === "CLOSED") {
     return (
       <section className="flex flex-wrap items-center gap-[18px] rounded-[22px] bg-deep-green p-7 text-white">
-        <span className="flex size-[60px] flex-none items-center justify-center rounded-full bg-[#1C5E49]">
-          <LogoMark variant="lime" size={36} />
-        </span>
+        <LogoMark on="dark" size={60} />
         <div className="flex flex-[1_1_300px] flex-col gap-1">
           <strong className="text-xl">상담이 마무리되었어요</strong>
           <span className="text-[15px] text-[#CFE4D6]">선생님께 ‘답변 잘 받았어요’를 전해 드렸어요. 언제든 다시 이야기 나눠요.</span>
