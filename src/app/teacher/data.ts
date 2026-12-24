@@ -1,5 +1,6 @@
 import "server-only";
 import { requireRole } from "@/lib/auth";
+import { homeroomClasses } from "@/lib/documents-data";
 import { splitArchived, type CaseReply, type NoteTarget, type ShareNote } from "@/lib/cases";
 import { parseSummary, type Summary } from "@/lib/summary";
 import { parseRisk, type Risk } from "@/lib/risk";
@@ -79,8 +80,10 @@ export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" |
 export async function getTeacherInbox() {
   const { supabase, profile } = await requireRole(["TEACHER", "MANAGER"]);
   // requireRole() 이 connection() 으로 요청 시점 렌더링을 보장하므로 현재 시각을 써도 된다
-  const { active, archived } = splitArchived(await loadCases(supabase), Date.now());
-  return { profile, cases: active, archived };
+  const [cases, classes] = await Promise.all([loadCases(supabase), homeroomClasses(supabase, profile.id)]);
+  const { active, archived } = splitArchived(cases, Date.now());
+  // 업무함 제목 위 "3학년 3반" (담임을 맡은 반이 없으면 null)
+  return { profile, cases: active, archived, classLabel: classes.map((c) => c.label).join(", ") || null };
 }
 
 export async function getAdminCases({ withStats = true }: { withStats?: boolean } = {}) {

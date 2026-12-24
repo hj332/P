@@ -10,7 +10,8 @@ export const REPLY_MAX = 4000;
 // 교사·관리자 화면의 상태 표시
 export const CASE_STATUS: Record<string, { label: string; fg: string }> = {
   NEW: { label: "미확인", fg: "text-warn-fg" },
-  TEACHER_REVIEWING: { label: "확인 중", fg: "text-ok-fg" },
+  // 담임이 열어 봤지만 아직 답변 전. 업무함의 [답변 대기] 와 같은 뜻이라 이름을 맞췄다 (2026-12-24)
+  TEACHER_REVIEWING: { label: "답변 대기", fg: "text-ok-fg" },
   ESCALATED: { label: "관리자 공유", fg: "text-[#4B3A84]" },
   ADMIN_REVIEWING: { label: "관리자 확인 중", fg: "text-[#4B3A84]" },
   RESOLVED: { label: "답변 완료", fg: "text-muted" },

@@ -47,7 +47,27 @@ function statusFor(c: InboxCase, mode: Mode) {
   return c.myViewedAt ? { label: "확인 중", fg: "text-ok-fg" } : { label: "확인 전", fg: "text-warn-fg" };
 }
 
-// 교사 업무함 목록 + 상세 카드 (design/screens/TeacherInbox.html). 관리자 목록(mode="admin")도 같은 화면을 쓴다.
+// 상세를 실제로 열었을 때만 열람 기록을 남긴다 (같은 Case 는 화면에 있는 동안 한 번만)
+export function useOpenLog(selected: InboxCase | null, mode: Mode) {
+  const router = useRouter();
+  const logged = useRef(new Set<string>());
+  useEffect(() => {
+    if (!selected || logged.current.has(selected.id)) return;
+    logged.current.add(selected.id);
+    // 미확인 → 답변 대기 (교사), 확인 전 → 확인 중 (공유받은 사람) 으로 바뀌는 경우에만 다시 불러온다
+    const willChange = mode === "teacher" ? selected.status === "NEW" : !selected.myViewedAt;
+    fetch(`/${mode}/cases/${selected.id}/open`, { method: "POST" })
+      .then(async (r) => {
+        // classified: 아직 분류 안 된 문의를 서버가 방금 AI 로 분류함 → 결과를 보여 주려고 다시 불러온다
+        const body = (await r.json().catch(() => ({}))) as { classified?: boolean };
+        if (r.ok && (willChange || body.classified)) router.refresh();
+      })
+      .catch(() => logged.current.delete(selected.id)); // 네트워크 실패면 다음에 다시 시도
+  }, [selected, router, mode]);
+}
+
+// 목록 + 상세 카드 (design/screens/TeacherInbox.html). 민원대응팀·교장교감 목록(mode="admin")과 교사의 지난 문의함이 쓴다.
+// 담임의 업무함은 TeacherInbox.
 export function InboxView({
   cases,
   mode = "teacher",
@@ -64,7 +84,6 @@ export function InboxView({
   // 이 목록에는 없지만 반복 문의의 "이전 문의" 제목을 찾을 때 쓸 다른 목록 (업무함 ↔ 지난 문의함)
   others?: InboxCase[];
 }) {
-  const router = useRouter();
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   // 처음에는 아무것도 열지 않는다. 목록에서 직접 눌렀을 때만 상세를 열고 열람 기록을 남긴다.
@@ -84,21 +103,7 @@ export function InboxView({
 
   const selected = cases.find((c) => c.id === selectedId) ?? null;
 
-  // 상세를 실제로 열었을 때만 열람 기록을 남긴다 (같은 Case 는 화면에 있는 동안 한 번만)
-  const logged = useRef(new Set<string>());
-  useEffect(() => {
-    if (!selected || logged.current.has(selected.id)) return;
-    logged.current.add(selected.id);
-    // 미확인 → 확인 중 (교사), 확인 전 → 확인 중 (공유받은 사람) 으로 바뀌는 경우에만 다시 불러온다
-    const willChange = mode === "teacher" ? selected.status === "NEW" : !selected.myViewedAt;
-    fetch(`/${mode}/cases/${selected.id}/open`, { method: "POST" })
-      .then(async (r) => {
-        // classified: 아직 분류 안 된 문의를 서버가 방금 AI 로 분류함 → 결과를 보여 주려고 다시 불러온다
-        const body = (await r.json().catch(() => ({}))) as { classified?: boolean };
-        if (r.ok && (willChange || body.classified)) router.refresh();
-      })
-      .catch(() => logged.current.delete(selected.id)); // 네트워크 실패면 다음에 다시 시도
-  }, [selected, router, mode]);
+  useOpenLog(selected, mode);
 
   function pick(id: string) {
     setSelectedId(id);
@@ -227,7 +232,7 @@ export function InboxView({
             </span>
             <p className="m-0 text-[17px] font-bold text-heading">목록에서 문의를 선택해 주세요</p>
             <p className="m-0 text-sm text-muted">
-              {mode === "admin" ? "문의를 열면 ‘관리자 확인 중’으로 바뀌고 열람 기록이 남아요." : "문의를 열면 ‘확인 중’으로 바뀌고 열람 기록이 남아요."}
+              {mode === "admin" ? "문의를 열면 ‘관리자 확인 중’으로 바뀌고 열람 기록이 남아요." : "문의를 열면 열람 기록이 남아요."}
             </p>
           </div>
         )}
@@ -236,7 +241,7 @@ export function InboxView({
   );
 }
 
-function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: InboxCase[]; mode: Mode; viewerRole: string }) {
+export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: InboxCase[]; mode: Mode; viewerRole: string }) {
   const s = c.summary;
   const targets = shareableTargets(c, mode === "teacher" ? "TEACHER" : viewerRole);
   return (
@@ -297,8 +302,10 @@ function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: Inbox
         <p className="m-0 px-[30px] py-6 text-body">요약을 불러오지 못했어요.</p>
       )}
 
-      <RiskBox c={c} cases={cases} />
+      <RiskBox c={c} cases={cases} mode={mode} />
       <RelatedDocs caseId={c.id} mode={mode} />
+      {/* 교사: 관련 학교 자료 칸과 그 아래(답변 작성·보낸 답변 등)를 24px 띄운다 */}
+      {mode === "teacher" && <div className="h-6" />}
 
       {c.notes.length > 0 && <ShareNotes c={c} />}
 
@@ -570,7 +577,7 @@ function RiskChips({ r }: { r: Risk }) {
 }
 
 // 상세의 AI 분류 상자 (참고용). 학부모에게는 보이지 않고, 알림·자동 배정은 하지 않는다.
-function RiskBox({ c, cases }: { c: InboxCase; cases: InboxCase[] }) {
+function RiskBox({ c, cases, mode }: { c: InboxCase; cases: InboxCase[]; mode: Mode }) {
   const r = c.risk;
   if (!r) {
     return (
@@ -637,7 +644,7 @@ function RiskBox({ c, cases }: { c: InboxCase; cases: InboxCase[] }) {
       {/* 이전 문의와 그때 보낸 답변을 바로 확인 (기획안 10-C "이전 상담 확인", 2026-11-29) — 내가 볼 수 있는 문의일 때만 */}
       {prev && (
         <details className="rounded-xl border border-[#F0DDB8] bg-white px-3.5 py-2.5 text-[13px]">
-          <summary className="cursor-pointer font-bold text-warn-fg">이전 문의와 학교 답변 보기</summary>
+          <summary className={"cursor-pointer font-bold text-warn-fg" + (mode === "teacher" ? " max-[761px]:py-3" : "")}>이전 문의와 학교 답변 보기</summary>
           <div className="mt-2.5 flex flex-col gap-2 leading-[1.7] text-ink">
             {prev.summary && (
               <>
@@ -705,7 +712,11 @@ function RelatedDocs({ caseId, mode }: { caseId: string; mode: Mode }) {
           <span className="flex flex-wrap items-center gap-2 text-[13px]">
             <strong className="text-ink">{d.title}</strong>
             {d.isSample && <span className="text-muted">(시연용 가상 자료)</span>}
-            <a href={`/${mode}/documents/${d.documentId}`} className="font-bold text-deep-green underline underline-offset-4">
+            <a href={`/${mode}/documents/${d.documentId}`} className={
+                "font-bold text-deep-green underline underline-offset-4" +
+                (mode === "teacher" ? " max-[761px]:inline-flex max-[761px]:min-h-11 max-[761px]:items-center" : "")
+              }
+            >
               원문 보기
             </a>
           </span>
