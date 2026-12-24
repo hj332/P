@@ -134,7 +134,7 @@ export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases
                 담임 선생님이 이관한 문의예요. 답변은 민원대응팀이 보내요.
               </p>
             )}
-            <ReplyComposer c={c} />
+            <ReplyComposer c={c} mode={mode} />
           </>
         ) : canReply(c.status) ? (
           <p className="m-0 flex items-center gap-2 rounded-2xl bg-bg-soft px-5 py-3.5 text-[15px] text-body">
@@ -373,12 +373,14 @@ function ExtraReply({ c }: { c: InboxCase }) {
 }
 
 // 답변 작성 + AI 답변 초안
-function ReplyComposer({ c }: { c: InboxCase }) {
+function ReplyComposer({ c, mode }: { c: InboxCase; mode: Mode }) {
   const fieldId = useId();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [body, setBody] = useState("");
   const [fromDraft, setFromDraft] = useState(false);
+  // 초안을 쓸 때 AI 가 본 학교 자료와 이전 답변 (선생님이 원문을 확인할 수 있게)
+  const [basis, setBasis] = useState<{ docs: { id: string; title: string }[]; usedPrevious: boolean }>({ docs: [], usedPrevious: false });
   const [error, setError] = useState<string | null>(null);
   const [blankWarned, setBlankWarned] = useState(false);
   const [drafting, startDraft] = useTransition();
@@ -411,6 +413,7 @@ function ReplyComposer({ c }: { c: InboxCase }) {
         return;
       }
       setBody(res.draft);
+      setBasis({ docs: res.docs, usedPrevious: res.usedPrevious });
       setFromDraft(true);
       setBlankWarned(false);
     });
@@ -462,15 +465,36 @@ function ReplyComposer({ c }: { c: InboxCase }) {
               setBlankWarned(false);
             }}
             maxLength={REPLY_MAX}
-            rows={11}
+            rows={fromDraft ? 18 : 11}
             disabled={drafting || sending}
-            placeholder={drafting ? "AI가 요약을 바탕으로 초안을 쓰고 있어요…" : "학부모님께 보낼 답변을 써 주세요."}
+            placeholder={drafting ? "AI가 요약과 학교 자료를 보고 초안을 쓰고 있어요…" : "학부모님께 보낼 답변을 써 주세요."}
             className="min-h-[220px] w-full resize-y rounded-xl border-[1.5px] border-[#D6E5CF] bg-white px-4 py-3 text-[15px] leading-[1.8] text-ink outline-leaf disabled:bg-[#F6F9F3]"
           />
           {fromDraft && (
-            <p className="m-0 text-[13px] leading-[1.6] text-muted">
-              AI 초안은 학부모가 확인한 요약만 보고 썼어요. 학교에서 실제로 있었던 일은 AI가 알지 못하므로 선생님이 직접 확인해 채워 주세요.
-            </p>
+            <div className="flex flex-col gap-1 text-[13px] leading-[1.6] text-muted">
+              <p className="m-0">
+                AI가 본 것: 학부모가 확인한 요약{basis.usedPrevious && " · 이전 문의에 보낸 답변"}
+                {basis.docs.length > 0 && " · 학교 자료"}
+              </p>
+              {basis.docs.length > 0 && (
+                <ul className="m-0 flex list-none flex-wrap gap-x-4 p-0">
+                  {basis.docs.map((d) => (
+                    <li key={d.id}>
+                      <a
+                        href={`/${mode}/documents/${d.id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-bold text-deep-green underline underline-offset-4 max-[761px]:inline-flex max-[761px]:min-h-11 max-[761px]:items-center"
+                      >
+                        {d.title}
+                        <span className="sr-only"> (새 창)</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="m-0">학교에서 실제로 있었던 일은 AI가 알지 못하므로 선생님이 직접 확인해 채워 주세요.</p>
+            </div>
           )}
         </div>
       )}

@@ -18,6 +18,11 @@ export type FoundDoc = {
   similarity: number;
 };
 
+export type DocSearchOptions = {
+  scopes?: DocScope[]; // 주면 이 종류의 자료에서만 고른다
+  withClassGuide?: boolean; // 비슷한 정도와 상관없이 아이 반의 학급 자료를 하나는 넣는다
+};
+
 // 검색이 실패해도(임베딩 혼잡 등) 상담은 계속되어야 하므로 빈 목록을 돌려준다.
 // classId 는 아직 조회 중이어도(Promise) 된다 — 그동안 임베딩을 먼저 시작해 기다리는 시간을 줄인다.
 export async function searchDocuments(
@@ -25,12 +30,19 @@ export async function searchDocuments(
   text: string,
   classId: string | null | Promise<string | null>,
   max = 3,
+  opts: DocSearchOptions = {},
 ): Promise<FoundDoc[]> {
   const q = text.trim().slice(0, 2000);
   if (!q) return [];
   try {
     const [[vec], cls] = await Promise.all([embedTexts([q], "QUERY"), classId]);
-    return pickRelevant(await matchChunks(supabase, vec, cls), max);
+    const { scopes, withClassGuide } = opts;
+    // 종류를 좁힐 때는 다른 종류의 조각에 밀려나지 않게 넉넉히 받아 온 뒤 거른다
+    const all = await matchChunks(supabase, vec, cls, scopes ? 30 : 8);
+    const rows = scopes ? all.filter((r) => scopes.includes(r.scope)) : all;
+    const picked = pickRelevant(rows, max);
+    const guide = withClassGuide && !picked.some((r) => r.scope === "CLASS") && rows.find((r) => r.scope === "CLASS");
+    return guide ? [...picked, guide] : picked;
   } catch (e) {
     console.error("[doc search]", e instanceof Error ? e.message.slice(0, 160) : e);
     return [];
@@ -56,11 +68,11 @@ export async function searchLegalDocs(supabase: Supa, needs: LegalNeed[]): Promi
   }
 }
 
-async function matchChunks(supabase: Supa, vec: number[], classId: string | null): Promise<FoundDoc[]> {
+async function matchChunks(supabase: Supa, vec: number[], classId: string | null, count = 8): Promise<FoundDoc[]> {
   const { data, error } = await supabase.rpc("match_document_chunks", {
     p_query: toPgVector(vec),
     p_class_id: classId,
-    p_count: 8,
+    p_count: count,
   });
   if (error) throw new Error(error.message);
   const rows = ((data ?? []) as {

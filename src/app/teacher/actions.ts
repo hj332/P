@@ -1,39 +1,79 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
-import { draftTeacherReply } from "@/lib/ai/reply-draft";
+import { draftTeacherReply, draftUsesDocuments } from "@/lib/ai/reply-draft";
 import { geminiFailMessage } from "@/lib/ai/gemini";
+import { searchCaseDocs } from "@/lib/case-docs";
 import { REPLY_MAX, type NoteTarget, type ShareTarget } from "@/lib/cases";
+import { chunkBody } from "@/lib/documents";
 import { parseSummary } from "@/lib/summary";
 
 // 교사 업무함의 서버 함수. 전부 "로그인한 교사 권한(RLS)"으로 동작한다.
 // 답변 저장·상태 변경은 DB 함수(reply_to_case / escalate_case / transfer_case)가 권한을 다시 확인한다.
 // MANAGER = 민원대응팀 (학교 단위, 2026-12-02 학년부장에서 바뀜 — 0012)
 
-export type DraftResult = { ok: true; draft: string } | { ok: false; error: string };
+// docs: 초안을 쓸 때 AI 가 받은 학교 자료 (선생님이 원문을 확인할 수 있게), usedPrevious: 이전 답변도 봤는지
+export type DraftResult =
+  | { ok: true; draft: string; docs: { id: string; title: string }[]; usedPrevious: boolean }
+  | { ok: false; error: string };
 export type TeacherActionResult = { ok: true } | { ok: false; error: string };
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
-// [AI 답변 초안] 학부모가 확인한 요약(final_summary)만 AI 에 넘긴다. 대화 원문은 교사 권한으로 읽을 수도 없다.
+// [AI 답변 초안] 학부모가 확인한 요약(final_summary) + 관련 학교 자료 + 같은 사안의 이전 문의·답변을 AI 에 넘긴다.
+// 전부 부르는 사람의 권한(RLS)으로 읽는다. 대화 원문은 교사 권한으로 읽을 수도 없고, 공유 메모·AI 분류는 넣지 않는다.
 // 초안은 저장하지 않고 화면의 입력칸에만 넣는다.
 export async function generateReplyDraft(caseId: string): Promise<DraftResult> {
   const { supabase, profile } = await requireRole(["TEACHER", "MANAGER"]);
   if (!UUID.test(caseId)) return { ok: false, error: "문의를 찾을 수 없어요." };
 
-  const { data } = await supabase.from("cases").select("final_summary, students(name)").eq("id", caseId).maybeSingle();
+  const { data } = await supabase.from("cases").select("final_summary, students(name, class_id)").eq("id", caseId).maybeSingle();
   const summary = parseSummary(data?.final_summary);
   if (!data || !summary) return { ok: false, error: "문의를 찾을 수 없어요." };
   // 아이 이름은 AI 에 보내지 않는다 (요약에 들어 있으면 "아이"로 바꿔서 보냄)
-  const childName = (data.students as unknown as { name: string } | null)?.name ?? null;
+  const student = data.students as unknown as { name: string; class_id: string } | null;
 
   try {
-    const draft = await draftTeacherReply(summary, profile.display_name, childName);
-    return { ok: true, draft };
+    const { data: risk } = await supabase.from("risk_assessments").select("*").eq("case_id", caseId).maybeSingle();
+    // 자료·이전 문의를 못 찾아도(검색 혼잡 등) 초안은 요약만으로 쓴다
+    const [found, previous] = await Promise.all([
+      draftUsesDocuments(risk)
+        ? searchCaseDocs(supabase, caseId, summary, student?.class_id ?? null, {
+            scopes: ["SCHOOL", "CLASS"],
+            // 숙제·받아쓰기·준비물 기준은 학급 안내에 있는데 검색 점수가 기준에 아슬아슬하게 못 미친다 (0.67 안팎, 2026-12-24)
+            withClassGuide: ["LEARNING", "SCHOOL_LIFE"].includes(risk?.subject),
+          }).catch((e) => {
+            console.error("[reply-draft docs]", e instanceof Error ? e.message : e);
+            return [];
+          })
+        : [],
+      risk?.repeat_of ? previousCase(supabase, risk.repeat_of) : null,
+    ]);
+    const draft = await draftTeacherReply(summary, profile.display_name, student?.name ?? null, {
+      documents: found.map((d) => ({ title: d.title, content: chunkBody(d.content) })),
+      previous,
+    });
+    const docs = [...new Map(found.map((d) => [d.documentId, { id: d.documentId, title: d.title }])).values()];
+    return { ok: true, draft, docs, usedPrevious: !!previous?.replies.length };
   } catch (e) {
     console.error("[reply-draft]", e instanceof Error ? e.message : e);
     return { ok: false, error: geminiFailMessage(e) };
   }
+}
+
+// 분류 AI 가 "같은 사안"이라고 본 이전 문의와 그때 보낸 답변. 내가 볼 수 있는 문의일 때만 나온다.
+async function previousCase(supabase: Awaited<ReturnType<typeof requireRole>>["supabase"], previousId: string) {
+  const { data } = await supabase
+    .from("cases")
+    .select("final_summary, case_replies(body, created_at)")
+    .eq("id", previousId)
+    .maybeSingle();
+  const summary = parseSummary(data?.final_summary);
+  if (!data || !summary) return null;
+  const replies = ((data.case_replies ?? []) as { body: string; created_at: string }[])
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map((r) => r.body.slice(0, 600));
+  return { summary, replies };
 }
 
 // [답변 보내기] → Case 상태 RESOLVED (DB 함수 reply_to_case)

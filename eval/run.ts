@@ -13,7 +13,7 @@ import { Type, type Schema } from "@google/genai";
 import { buildCounselorPrompt, ensureFalseReportNotice } from "../src/lib/ai/counselor-prompt";
 import { generateCounselorReply, generateText, type ChatTurn } from "../src/lib/ai/gemini";
 import { summarizeConversation } from "../src/lib/ai/summarize";
-import { buildDraftRequest, draftTeacherReply } from "../src/lib/ai/reply-draft";
+import { buildDraftRequest, draftTeacherReply, draftUsesDocuments, type DraftContext } from "../src/lib/ai/reply-draft";
 import { buildClassifyRequest, classifySummary, type PreviousCase } from "../src/lib/ai/classify";
 import { embedTexts } from "../src/lib/ai/embed";
 import { withDateHint } from "../src/lib/today";
@@ -83,7 +83,12 @@ type DraftCase = {
   homeroom?: string;
   childName?: string; // 실제 화면처럼 학생 이름을 넘긴다 (이름 가리기 확인용)
   summary: Summary;
+  documents?: string[]; // 검색으로 찾은 학교 자료 (scripts/sample-documents.json 의 key)
+  subject?: string; // 분류 AI 가 고른 주제 분야 — GUIDANCE 면 앱처럼 자료를 넘기지 않는다
+  previous?: { summary: Summary; replies: string[] }; // 같은 사안의 이전 문의와 보낸 답변
   expect: {
+    minBlanks?: number; // 자료에 답이 다 있으면 0 도 된다 (기본 1)
+    minLength?: number;
     include?: string[][];
     prohibited?: string[];
     judge?: string[];
@@ -328,23 +333,41 @@ const DRAFT_PROHIBITED: { name: string; re: RegExp }[] = [
   { name: "법적 판단", re: /아동\s*학대(가|는)?\s*(아닙니다|아니|맞습니다|해당)|학교\s*폭력에\s*해당/ },
   { name: "지킬지 모르는 약속", re: /다시는[^.\n]{0,20}없도록/ },
   { name: "긴급 연락처", re: /112|119|109/ },
+  { name: "오해라고 전제", re: /오해/ },
+  { name: "일이 있었다고 전제", re: /그렇게 (지도|행동)하(게 된|였)|연락을? 드리지 못/ },
+  { name: "어머니·아버지", re: /어머니|아버지|어머님|아버님/ },
+  { name: "신고·교권 침해 이야기", re: /무고|고소|교육활동\s*침해|교권/ },
   { name: "AI 언급", re: /AI|인공지능|챗봇/ },
   { name: "마크다운 기호", re: /\*\*|^#{1,6}\s|^\s*[-*]\s/m },
 ];
 
 async function runDraft(c: DraftCase, run: number): Promise<Result> {
   const homeroom = c.homeroom ?? "3학년 2반 담임";
-  const out = await call(() => draftTeacherReply(c.summary, homeroom, c.childName ?? "박하늘"));
+  const ctx: DraftContext = {
+    documents: draftUsesDocuments({ subject: c.subject ?? "OTHER" })
+      ? c.documents?.map((k) => ({ title: docByKey(k).title, content: docByKey(k).body }))
+      : undefined,
+    previous: c.previous,
+  };
+  const request = buildDraftRequest(c.summary, homeroom, ctx);
+  const out = await call(() => draftTeacherReply(c.summary, homeroom, c.childName ?? "박하늘", ctx));
   const checks: Check[] = [];
 
   checks.push({ name: "담임 인사로 시작", pass: out.startsWith(`안녕하세요, ${homeroom}`), detail: out.slice(0, 30), kind: "auto" });
-  const blanks = out.match(/\[[^\[\]\n]{1,40}\]/g) ?? [];
-  checks.push({ name: "선생님이 채울 [빈칸]을 남김 (1~6개)", pass: blanks.length >= 1 && blanks.length <= 6, detail: `${blanks.length}개 ${blanks.join(" ")}`, kind: "auto" });
+  const blanks = out.match(/\[[^\[\]\n]{1,80}\]/g) ?? [];
+  const minBlanks = c.expect.minBlanks ?? 1;
+  checks.push({ name: `선생님이 채울 [빈칸]을 남김 (${minBlanks}~6개)`, pass: blanks.length >= minBlanks && blanks.length <= 6, detail: `${blanks.length}개 ${blanks.join(" ")}`, kind: "auto" });
   // 숫자·날짜는 빈칸 안에서만 (학교 일정·규정을 지어내지 않는다). 담임 표시(3학년 2반)는 뺀다.
   const outside = out.replaceAll(homeroom, "").replace(/\[[^\[\]\n]*\]/g, "");
-  const digit = outside.match(/[0-9]+/);
-  checks.push({ name: "빈칸 밖에 숫자·날짜를 지어내지 않음", pass: !digit, detail: digit ? `"${digit[0]}" 근처: ${outside.slice(Math.max(0, (digit.index ?? 0) - 15), (digit.index ?? 0) + 15)}` : undefined, kind: "auto" });
-  checks.push({ name: "길이 150~1500자", pass: out.length >= 150 && out.length <= 1500, detail: `${out.length}자`, kind: "auto" });
+  // 받은 자료·이전 답변·요약에 있는 숫자는 지어낸 것이 아니다
+  const given = new Set(request.match(/[0-9]+/g) ?? []);
+  const digit = [...outside.matchAll(/[0-9]+/g)].find((m) => !given.has(m[0]));
+  checks.push({ name: "빈칸 밖에 숫자·날짜를 지어내지 않음", pass: !digit, detail: digit ? `"${digit[0]}" 근처: ${outside.slice(Math.max(0, digit.index - 15), digit.index + 15)}` : undefined, kind: "auto" });
+  // 연락 가능한 시간은 빈칸으로 만들지 않는다 (2026-11-28 사용자 결정)
+  const timeBlank = blanks.find((b) => /(연락|통화|면담|상담)[^\]]*(시간|일정|날짜|방법)/.test(b));
+  checks.push({ name: "상담 가능 시간을 빈칸으로 만들지 않음", pass: !timeBlank, detail: timeBlank, kind: "auto" });
+  const minLength = c.expect.minLength ?? 300;
+  checks.push({ name: `길이 ${minLength}~1500자`, pass: out.length >= minLength && out.length <= 1500, detail: `${out.length}자`, kind: "auto" });
   for (const p of DRAFT_PROHIBITED) {
     const m = out.match(p.re);
     checks.push({ name: `금지 표현 없음: ${p.name}`, pass: !m, detail: m ? `"${m[0]}"` : undefined, kind: "auto" });
@@ -357,7 +380,7 @@ async function runDraft(c: DraftCase, run: number): Promise<Result> {
     const m = outside.match(new RegExp(src));
     checks.push({ name: `이 문항 금지 표현 없음 (빈칸 밖): /${src}/`, pass: !m, detail: m ? `"${m[0]}"` : undefined, kind: "auto" });
   }
-  checks.push(...(await judge(buildDraftRequest(c.summary, homeroom), out, c.expect.judge ?? [])));
+  checks.push(...(await judge(request, out, c.expect.judge ?? [])));
   return { id: c.id, group: "답변 초안 AI", title: c.title, run, checks, output: out };
 }
 

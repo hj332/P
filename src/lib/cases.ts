@@ -106,7 +106,7 @@ export function hasReply(status: string | null | undefined) {
 }
 
 // 답변 초안에서 선생님이 채워야 하는 [빈칸] 이 남아 있는지
-export const BLANK_PATTERN = /\[[^\[\]\n]{1,40}\]/;
+export const BLANK_PATTERN = /\[[^\[\]\n]{1,80}\]/;
 
 // "11.20 (금) 15:10" (한국 시간)
 export function formatCaseTime(iso: string) {
