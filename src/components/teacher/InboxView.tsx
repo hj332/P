@@ -14,19 +14,23 @@ import {
   canWriteReply,
   caseStatusOf,
   formatCaseTime,
+  newNotesOf,
+  noteTargets,
   shareableTargets,
   NOTE_TO,
+  type NoteTarget,
+  type ShareNote,
   type ShareTarget,
 } from "@/lib/cases";
 import { LEVEL_LABEL, legalLabels, levelChip, repeatEscalated, signalLabels, specialLabels, type Risk } from "@/lib/risk";
 
-type Mode = "teacher" | "admin";
-type Filter = "all" | "new" | "waiting" | "done";
+export type Mode = "teacher" | "admin";
+export type Filter = "all" | "new" | "waiting" | "done";
 
-// 필터 이름과 기준 (교사: 미확인 → 답변 대기 → 답변 완료 / 공유받은 사람: 확인 전 → 확인 중 → 답변 완료)
-// 공유받은 사람(교장·교감, 민원대응팀)의 "확인 전/확인 중"은 Case 상태가 아니라 내가 열었는지(myViewedAt)로 정한다.
-// (둘 다에게 공유됐을 때 한 사람이 열었다고 다른 사람 화면까지 "확인 중"이 되지 않게)
-const FILTERS: Record<Mode, { key: Filter; label: string; match: (c: InboxCase) => boolean }[]> = {
+// 필터 이름과 기준 (미확인 → 답변 대기 → 답변 완료)
+// 공유받은 사람(교장·교감, 민원대응팀)의 "미확인/답변 대기"는 Case 상태가 아니라 내가 열었는지(myViewedAt)로 정한다.
+// (둘 다에게 공유됐을 때 한 사람이 열었다고 다른 사람 화면까지 "답변 대기"가 되지 않게)
+export const FILTERS: Record<Mode, { key: Filter; label: string; match: (c: InboxCase) => boolean }[]> = {
   teacher: [
     { key: "all", label: "전체", match: () => true },
     { key: "new", label: "미확인", match: (c) => c.status === "NEW" },
@@ -35,39 +39,47 @@ const FILTERS: Record<Mode, { key: Filter; label: string; match: (c: InboxCase) 
   ],
   admin: [
     { key: "all", label: "전체", match: () => true },
-    { key: "new", label: "확인 전", match: (c) => !c.reply && !c.myViewedAt },
-    { key: "waiting", label: "확인 중", match: (c) => !c.reply && !!c.myViewedAt },
+    { key: "new", label: "미확인", match: (c) => !c.reply && !c.myViewedAt },
+    { key: "waiting", label: "답변 대기", match: (c) => !c.reply && !!c.myViewedAt },
     { key: "done", label: "답변 완료", match: (c) => !!c.reply },
   ],
 };
 
-// 목록의 상태 표시. 공유받은 사람 화면에서는 "내가 열었는지" 기준.
-function statusFor(c: InboxCase, mode: Mode) {
+// 목록의 상태 표시. 공유받은 사람 화면에서는 "내가 열었는지" 기준, 직접 답변할 문의는 "답변 필요".
+export function statusFor(c: InboxCase, mode: Mode, mustReply = false) {
   if (mode === "teacher" || c.reply) return caseStatusOf(c.status);
-  return c.myViewedAt ? { label: "확인 중", fg: "text-ok-fg" } : { label: "확인 전", fg: "text-warn-fg" };
+  if (mustReply) return { label: "답변 필요", fg: "text-[#4B3A84]" };
+  return c.myViewedAt ? { label: "답변 대기", fg: "text-ok-fg" } : { label: "미확인", fg: "text-warn-fg" };
 }
 
-// 상세를 실제로 열었을 때만 열람 기록을 남긴다 (같은 Case 는 화면에 있는 동안 한 번만)
-export function useOpenLog(selected: InboxCase | null, mode: Mode) {
+// 상세를 실제로 열었을 때만 열람 기록을 남긴다 (같은 Case 는 화면에 있는 동안 한 번만, 그 뒤 새 메모가 오면 한 번 더)
+export function useOpenLog(selected: InboxCase | null, mode: Mode, viewerRole: string) {
   const router = useRouter();
   const logged = useRef(new Set<string>());
   useEffect(() => {
-    if (!selected || logged.current.has(selected.id)) return;
-    logged.current.add(selected.id);
-    // 미확인 → 답변 대기 (교사), 확인 전 → 확인 중 (공유받은 사람) 으로 바뀌는 경우에만 다시 불러온다
-    const willChange = mode === "teacher" ? selected.status === "NEW" : !selected.myViewedAt;
+    if (!selected) return;
+    const memo = newNotesOf(selected.notes, selected.myLastViewedAt, viewerRole).at(-1)?.createdAt;
+    // 기록한 메모 시각까지 기억한다 → 같은 메모로 두 번 기록하지 않는다
+    const key = memo ? `${selected.id} ${memo}` : selected.id;
+    if (logged.current.has(key)) return;
+    logged.current.add(selected.id).add(key);
+    // 미확인 → 답변 대기로 바뀌거나 "새 메모" 표시가 사라지는 경우에만 다시 불러온다
+    const willChange = !!memo || (mode === "teacher" ? selected.status === "NEW" : !selected.myViewedAt);
     fetch(`/${mode}/cases/${selected.id}/open`, { method: "POST" })
       .then(async (r) => {
         // classified: 아직 분류 안 된 문의를 서버가 방금 AI 로 분류함 → 결과를 보여 주려고 다시 불러온다
         const body = (await r.json().catch(() => ({}))) as { classified?: boolean };
         if (r.ok && (willChange || body.classified)) router.refresh();
       })
-      .catch(() => logged.current.delete(selected.id)); // 네트워크 실패면 다음에 다시 시도
-  }, [selected, router, mode]);
+      .catch(() => {
+        // 네트워크 실패면 다음에 다시 시도
+        logged.current.delete(selected.id);
+        logged.current.delete(key);
+      });
+  }, [selected, router, mode, viewerRole]);
 }
 
-// 목록 + 상세 카드 (design/screens/TeacherInbox.html). 민원대응팀·교장교감 목록(mode="admin")과 교사의 지난 문의함이 쓴다.
-// 담임의 업무함은 TeacherInbox.
+// 지난 문의함의 목록 + 상세 카드 (교사, 민원대응팀·교장교감 mode="admin"). 업무함은 CaseInbox.
 export function InboxView({
   cases,
   mode = "teacher",
@@ -103,7 +115,7 @@ export function InboxView({
 
   const selected = cases.find((c) => c.id === selectedId) ?? null;
 
-  useOpenLog(selected, mode);
+  useOpenLog(selected, mode, viewerRole);
 
   function pick(id: string) {
     setSelectedId(id);
@@ -243,7 +255,12 @@ export function InboxView({
 
 export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases: InboxCase[]; mode: Mode; viewerRole: string }) {
   const s = c.summary;
-  const targets = shareableTargets(c, mode === "teacher" ? "TEACHER" : viewerRole);
+  const role = mode === "teacher" ? "TEACHER" : viewerRole;
+  // 열면 바로 "읽음"이 되므로, 열기 전 시각을 기억해 두고 이 화면을 보는 동안은 새 메모를 계속 표시한다
+  const [seenUntil] = useState(c.myLastViewedAt);
+  const fresh = newNotesOf(c.notes, seenUntil, role);
+  const notesRef = useRef<HTMLDivElement>(null);
+  const targets = shareableTargets(c, role);
   return (
     <article aria-label="문의 상세" className="w-full min-w-0 overflow-hidden rounded-3xl border border-line bg-white">
       <div className="flex flex-wrap items-start justify-between gap-3.5 border-b border-[#EEF4EA] px-5 py-6 sm:px-[30px]">
@@ -285,6 +302,15 @@ export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases
               민원대응팀으로 이관함 · {formatCaseTime(c.transferredAt)}
             </span>
           )}
+          {fresh.length > 0 && (
+            <button
+              type="button"
+              onClick={() => notesRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })}
+              className="inline-flex min-h-9 items-center gap-2 rounded-xl border-[1.5px] border-[#4B3A84] bg-white px-3.5 py-1.5 text-sm font-bold text-[#4B3A84] outline-offset-2 outline-[#3F8A2E] focus-visible:outline-3"
+            >
+              <Icon name="message" size={18} />새 메모 {fresh.length}건 보기
+            </button>
+          )}
         </div>
       </div>
 
@@ -307,11 +333,15 @@ export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases
       {/* 교사: 관련 학교 자료 칸과 그 아래(답변 작성·보낸 답변 등)를 24px 띄운다 */}
       {mode === "teacher" && <div className="h-6" />}
 
-      {c.notes.length > 0 && <ShareNotes c={c} />}
+      {c.notes.length > 0 && (
+        <div ref={notesRef}>
+          <ShareNotes c={c} fresh={fresh} />
+        </div>
+      )}
 
       {c.reply ? (
         <SentReply c={c} />
-      ) : canWriteReply(c, mode === "teacher" ? "TEACHER" : viewerRole) ? (
+      ) : canWriteReply(c, role) ? (
         <>
           {mode === "admin" && (
             <p className="m-0 mx-5 mb-3 flex items-center gap-2 rounded-2xl bg-[#F5F2FD] px-5 py-3 text-[15px] text-[#4B3A84] sm:mx-[30px]">
@@ -346,7 +376,7 @@ export function CaseDetail({ c, cases, mode, viewerRole }: { c: InboxCase; cases
       )}
       {targets.length > 0 && <SharePanel c={c} targets={targets} asManager={mode === "admin"} />}
       {mode === "teacher" && canTransfer(c, "TEACHER") && <TransferPanel c={c} />}
-      {mode === "admin" && viewerRole === "ADMIN" && <NotePanel c={c} />}
+      {mode === "admin" && <NotePanel c={c} targets={noteTargets(c, viewerRole)} />}
 
       <div className="flex items-center gap-2 border-t border-[#EEF4EA] bg-[#FAFCF8] px-5 py-3.5 text-xs text-muted sm:px-[30px]">
         <Icon name="lock" size={14} />
@@ -728,7 +758,7 @@ function RelatedDocs({ caseId, mode }: { caseId: string; mode: Mode }) {
 }
 
 // 교직원끼리 남긴 공유 메모 (학부모에게는 보이지 않음 — DB RLS)
-function ShareNotes({ c }: { c: InboxCase }) {
+function ShareNotes({ c, fresh }: { c: InboxCase; fresh: ShareNote[] }) {
   return (
     <section aria-label="공유 메모" className="mx-5 mb-5 flex flex-col gap-2 rounded-2xl border border-[#DDD3F3] bg-[#F7F4FD] px-5 py-4 sm:mx-[30px]">
       <span className="flex items-center gap-2 text-sm font-bold text-[#4B3A84]">
@@ -738,6 +768,7 @@ function ShareNotes({ c }: { c: InboxCase }) {
       {c.notes.map((n, i) => (
         <div key={i} className="flex flex-col gap-1 rounded-xl bg-white px-4 py-3">
           <span className="text-xs text-muted">
+            {fresh.includes(n) && <b className="mr-1.5 rounded-md bg-[#4B3A84] px-1.5 py-0.5 text-white">새 메모</b>}
             {n.authorName} → {NOTE_TO[n.target] ?? "선생님"} · {formatCaseTime(n.createdAt)}
           </span>
           <p className="m-0 text-[15px] leading-[1.7] whitespace-pre-wrap">{n.note}</p>
@@ -1009,11 +1040,12 @@ function InlineConfirm({
   );
 }
 
-// [메모 남기기] 교장·교감 → 담임 / 민원대응팀. 민원대응팀 앞 메모는 민원대응팀에도 이 문의를 공유한다.
-function NotePanel({ c }: { c: InboxCase }) {
+// [메모 남기기] 교장·교감 → 담임 / 민원대응팀, 민원대응팀 → 담임 / 교장·교감(공유된 문의).
+// 교장·교감이 민원대응팀 앞으로 남기면 민원대응팀에도 이 문의를 공유한다.
+function NotePanel({ c, targets }: { c: InboxCase; targets: NoteTarget[] }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [target, setTarget] = useState<"TEACHER" | "MANAGER">("TEACHER");
+  const [target, setTarget] = useState<NoteTarget>("TEACHER");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
@@ -1050,7 +1082,7 @@ function NotePanel({ c }: { c: InboxCase }) {
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
             <legend className="mb-2 text-[15px] font-bold text-[#4B3A84]">누구에게 남길까요?</legend>
             <div className="flex flex-wrap gap-2">
-              {(["TEACHER", "MANAGER"] as const).map((t) => (
+              {targets.map((t) => (
                 <label
                   key={t}
                   className={
@@ -1065,7 +1097,7 @@ function NotePanel({ c }: { c: InboxCase }) {
                     onChange={() => setTarget(t)}
                     className="accent-[#4B3A84]"
                   />
-                  {NOTE_TO[t]}께
+                  {NOTE_TO[t]}{t === "MANAGER" ? "에" : "께"}
                 </label>
               ))}
             </div>

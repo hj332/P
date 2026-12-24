@@ -19,9 +19,9 @@ import "./stats.css";
 type Tone = "green" | "deep" | "lime" | "amber" | "coral" | "violet" | "gray";
 
 const LEVELS = [
-  { key: "level1", label: "Level 1 · 상담·문의", short: "Level 1", cls: "stat-l1", color: "#58AD7A", text: "#06301F" },
-  { key: "level2", label: "Level 2 · 민원", short: "Level 2", cls: "stat-l2", color: "#0A6E4A", text: "#FFFFFF" },
-  { key: "level3", label: "Level 3 · 관리자 총괄", short: "Level 3", cls: "stat-l3", color: "#F08A24", text: "#3A1B00" },
+  { key: "level1", label: "Level 1 · 상담·문의", short: "Level 1", cls: "stat-lv1", color: "#3FAE7F", text: "#06301F" },
+  { key: "level2", label: "Level 2 · 민원", short: "Level 2", cls: "stat-lv2", color: "#EFA51C", text: "#3A2400" },
+  { key: "level3", label: "Level 3 · 관리자 총괄", short: "Level 3", cls: "stat-lv3", color: "#D4402F", text: "#FFFFFF" },
 ] as const;
 
 const SUBJECT_ICON: Record<Subject, IconName> = {
@@ -133,8 +133,8 @@ export function SchoolStats({ periods, trend, team }: { periods: PeriodStats[]; 
             title="상담 추이"
             side={
               <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <Legend cls="stat-l1" color="#2B8256" label="AI 상담" />
-                <Legend cls="stat-l3" color="#F08A24" label="학교에 전달" />
+                <Legend cls="stat-mid" color="#2B8256" label="AI 상담" />
+                <Legend cls="stat-warm" color="#F08A24" label="학교에 전달" />
                 <span>최근 {weeks.length}주</span>
               </span>
             }
@@ -260,7 +260,7 @@ function Progress({ cur }: { cur: StatBlock }) {
   return (
     <Card title="답변 진행" side={<strong className="text-[21px] text-ink">{cur.sentToSchool ? `${pct}%` : "-"}</strong>}>
       <span className="stat-track" style={{ height: 16 }}>
-        {pct > 0 && <span className="stat-fill stat-l1" style={{ width: `${pct}%`, minWidth: 16 }} />}
+        {pct > 0 && <span className="stat-fill stat-mid" style={{ width: `${pct}%`, minWidth: 16 }} />}
       </span>
       <span className="text-[13px] text-muted">
         {cur.sentToSchool ? `전달된 ${cur.sentToSchool}건 중 ${cur.replied}건에 답변했어요` : "이 기간에 전달된 문의가 없어요"}
@@ -285,7 +285,7 @@ function SubjectCard({ cur }: { cur: StatBlock }) {
               <Tile icon={SUBJECT_ICON[r.key]} tone={r.v === 0 ? "gray" : top ? "deep" : "green"} size={30} />
               <span className="w-[98px] flex-none text-body sm:w-[104px]">{SUBJECT_LABEL[r.key]}</span>
               <span className="stat-track flex-1">
-                {r.v > 0 && <span className={`stat-fill ${top ? "stat-l2" : "stat-l1"}`} style={{ width: `${(r.v / max) * 100}%`, minWidth: 12 }} />}
+                {r.v > 0 && <span className={`stat-fill ${top ? "stat-dark" : "stat-mid"}`} style={{ width: `${(r.v / max) * 100}%`, minWidth: 12 }} />}
               </span>
               <strong className="w-6 text-right text-[15px] text-ink">{r.v}</strong>
             </li>
@@ -319,9 +319,9 @@ function SpecialCard({ cur, specials }: { cur: StatBlock; specials: Record<strin
 // ---------- 민원대응팀만 ----------
 function Stages({ s }: { s: NonNullable<StatBlock["stages"]> }) {
   const rows: { label: string; v: number; icon: IconName; tone: Tone; cls: string }[] = [
-    { label: "확인 전", v: s.unopened, icon: "clock", tone: "amber", cls: "stat-l3" },
-    { label: "확인 중", v: s.reviewing, icon: "eye", tone: "green", cls: "stat-l1" },
-    { label: "답변 완료", v: s.replied, icon: "circleCheck", tone: "deep", cls: "stat-l2" },
+    { label: "확인 전", v: s.unopened, icon: "clock", tone: "amber", cls: "stat-warm" },
+    { label: "확인 중", v: s.reviewing, icon: "eye", tone: "green", cls: "stat-mid" },
+    { label: "답변 완료", v: s.replied, icon: "circleCheck", tone: "deep", cls: "stat-dark" },
   ];
   const total = s.unopened + s.reviewing + s.replied;
   return (
@@ -387,7 +387,7 @@ function ReplyDays({ d }: { d: NonNullable<StatBlock["replyDays"]> }) {
           <li key={r.label} className="relative flex w-14 flex-col items-center justify-end gap-1">
             <strong className="text-sm text-ink">{r.v}</strong>
             <span
-              className={`${r.late ? "stat-l3" : "stat-l1"} w-[34px] rounded-t-lg rounded-b-[3px]`}
+              className={`${r.late ? "stat-warm" : "stat-mid"} w-[34px] rounded-t-lg rounded-b-[3px]`}
               style={{ height: Math.round((r.v / max) * 88), background: "linear-gradient(180deg, var(--a), var(--b))" }}
             />
             <span className="sr-only">건, {r.label}</span>

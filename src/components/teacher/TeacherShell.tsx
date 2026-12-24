@@ -110,37 +110,30 @@ export function TeacherShell({
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* 휴대폰(760px 이하) 교사 화면: 로고·이름·계정 / 다른 메뉴 두 줄 (2026-12-24) */}
-        {area === "teacher" && (
-          <header className="border-b border-[#E3EEDD] bg-white px-4 pt-2.5 pb-3 min-[761px]:hidden">
-            <div className="flex min-h-11 items-center justify-between gap-2.5">
-              <Link href={a.href} className="flex min-h-11 min-w-0 items-center gap-2.5">
-                <LogoMark size={36} />
-                <span className="truncate text-lg font-black text-heading">{currentLabel}</span>
+        {/* 휴대폰(760px 이하): 로고·이름·계정 / 다른 메뉴 두 줄 (2026-12-24) */}
+        <header className="border-b border-[#E3EEDD] bg-white px-4 pt-2.5 pb-3 min-[761px]:hidden">
+          <div className="flex min-h-11 items-center justify-between gap-2.5">
+            <Link href={a.href} className="flex min-h-11 min-w-0 items-center gap-2.5">
+              <LogoMark size={36} />
+              <span className="truncate text-lg font-black text-heading">{currentLabel}</span>
+            </Link>
+            <AccountMenu userName={userName} />
+          </div>
+          <nav aria-label="다른 메뉴" className="mt-2 flex gap-2">
+            {otherLinks.map((l) => (
+              <Link
+                key={l.key}
+                href={l.href}
+                className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-line px-2 text-sm font-bold whitespace-nowrap text-deep-green"
+              >
+                <Icon name={l.icon} size={16} />
+                {l.label}
+                {l.key === "archive" && archivedCount > 0 && ` ${archivedCount}`}
               </Link>
-              <AccountMenu userName={userName} />
-            </div>
-            <nav aria-label="다른 메뉴" className="mt-2 flex gap-2">
-              {otherLinks.map((l) => (
-                <Link
-                  key={l.key}
-                  href={l.href}
-                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-line px-2 text-sm font-bold whitespace-nowrap text-deep-green"
-                >
-                  <Icon name={l.icon} size={16} />
-                  {l.label}
-                  {l.key === "archive" && archivedCount > 0 && ` ${archivedCount}`}
-                </Link>
-              ))}
-            </nav>
-          </header>
-        )}
-        <header
-          className={
-            "flex-wrap items-center justify-between gap-3.5 border-b border-[#E3EEDD] bg-white px-4 py-3.5 sm:px-8 " +
-            (area === "teacher" ? "hidden min-[761px]:flex" : "flex")
-          }
-        >
+            ))}
+          </nav>
+        </header>
+        <header className="hidden flex-wrap items-center justify-between gap-3.5 border-b border-[#E3EEDD] bg-white px-4 py-3.5 min-[761px]:flex sm:px-8">
           <Link href={a.href} className="flex items-center gap-2.5 lg:hidden">
             <LogoMark size={36} />
             <span className="text-lg font-black text-heading">{currentLabel}</span>
@@ -163,26 +156,6 @@ export function TeacherShell({
         </header>
         {children}
       </div>
-    </div>
-  );
-}
-
-// 위쪽 숫자 카드 (민원대응팀·교장교감 목록)
-export function Kpi({ label, value, sub, dark }: { label: string; value: number; sub: string; dark?: boolean }) {
-  return (
-    <div
-      className={
-        "flex-col gap-2 rounded-[18px] px-[22px] py-5 " +
-        // 휴대폰에서는 첫 카드만 보여서 목록이 바로 보이게 한다
-        (dark ? "flex bg-deep-green text-white" : "hidden border border-line bg-white sm:flex")
-      }
-    >
-      <span className={"text-sm " + (dark ? "text-[#CDE7D6]" : "text-[#4D6157]")}>{label}</span>
-      <span className="text-[40px] leading-none font-black">
-        {value}
-        <span className="ml-1 text-base font-medium">건</span>
-      </span>
-      <span className={"text-[13px] " + (dark ? "text-[#B9E08A]" : "text-muted")}>{sub}</span>
     </div>
   );
 }

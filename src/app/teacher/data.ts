@@ -22,6 +22,7 @@ export type InboxCase = {
   transferredAt: string | null; // 민원대응팀으로 이관한 때 (0012) — 이관 후 답변은 민원대응팀
   // 이 화면을 보는 사람(담임 또는 공유받은 사람)이 이 문의를 처음 연 때. assignments RLS 가 내 배정만 돌려준다.
   myViewedAt: string | null;
+  myLastViewedAt: string | null | undefined; // 마지막으로 연 때 (0017, "새 메모" 기준). undefined = 0017 전 DB
   studentName: string;
   classLabel: string | null;
   summary: Summary | null;
@@ -33,7 +34,7 @@ export type InboxCase = {
 type Supa = Awaited<ReturnType<typeof requireRole>>["supabase"];
 
 const CASE_COLUMNS =
-  "id, status, created_at, escalated_at, shared_manager_at, shared_admin_at, final_summary, students(name, classes(grade, class_no)), case_replies(body, author_name, created_at), assignments(viewed_at), case_share_notes(author_name, target, note, created_at), risk_assessments!risk_assessments_case_id_fkey(*)";
+  "id, status, created_at, escalated_at, shared_manager_at, shared_admin_at, final_summary, students(name, classes(grade, class_no)), case_replies(body, author_name, created_at), assignments(*), case_share_notes(author_name, target, note, created_at), risk_assessments!risk_assessments_case_id_fkey(*)";
 
 export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" | "escalated_at" } = {}) {
   const order = opts.orderBy ?? "created_at";
@@ -53,7 +54,7 @@ export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" |
   return (data ?? []).map((c): InboxCase => {
     const st = c.students as unknown as { name: string; classes: { grade: number; class_no: number } | null } | null;
     const replies = (c.case_replies ?? []) as { body: string; author_name: string; created_at: string }[];
-    const mine = (c.assignments ?? []) as { viewed_at: string | null }[];
+    const mine = (c.assignments ?? []) as { viewed_at: string | null; last_viewed_at?: string | null }[];
     const notes = ((c.case_share_notes ?? []) as { author_name: string; target: string; note: string; created_at: string }[])
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((n) => ({ authorName: n.author_name, target: n.target as NoteTarget, note: n.note, createdAt: n.created_at }));
@@ -67,6 +68,7 @@ export async function loadCases(supabase: Supa, opts: { orderBy?: "created_at" |
       sharedAdminAt: c.shared_admin_at,
       transferredAt: (c as { transferred_at?: string | null }).transferred_at ?? null,
       myViewedAt: mine[0]?.viewed_at ?? null,
+      myLastViewedAt: mine[0]?.last_viewed_at,
       studentName: st?.name ?? "학생",
       classLabel: st?.classes ? `${st.classes.grade}학년 ${st.classes.class_no}반` : null,
       summary: parseSummary(c.final_summary),

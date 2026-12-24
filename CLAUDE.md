@@ -352,11 +352,24 @@ v2 단계:
 - 로고 교체 + 교사 업무함 새 화면 (2026-12-24, 요청서 `design/ondam-update/CODEX_REQUEST.md`, 기준 그림 `reference/`)
    - 로고 "새싹 품은 말풍선": `LogoMark` 하나로(`on="light"` #7DB82F / `on="dark"` #C8F080, 뒤에 네모·원 없음), `AiAvatar` 는 하얀 원 + #CFE3C4 테두리.
      탭·iOS·앱 아이콘은 `public/brand/{favicon.svg,favicon-32.png,apple-touch-icon.png,icon-512.png}` + `src/app/{favicon.ico,manifest.ts}`. 옛 소용돌이 파일은 지움.
-   - 담임 업무함 = `TeacherInbox.tsx`: 숫자 버튼 4개(미확인/답변 대기/답변 완료/전체), Level 3 먼저 → 최근 순, 카드엔 제목·학부모·시간과 Level 3·반복 표시만.
+   - 담임 업무함 = `CaseInbox.tsx`(처음 이름 TeacherInbox): 숫자 버튼 4개(미확인/답변 대기/답변 완료/전체), Level 3 먼저 → 최근 순, 카드엔 제목·학부모·시간과 Level 3·반복 표시만.
      방금 연 카드는 상태가 바뀌어도 다른 칸을 누를 때까지 그 자리에 둠(`kept`). 상세 `CaseDetail`·열람 기록 `useOpenLog` 는 `InboxView.tsx` 것을 함께 씀.
-     **`InboxView` 는 이제 민원대응팀·교장교감 `/admin` 과 지난 문의함만 쓴다** (그 화면 모양은 그대로 — 바꾸기 전후 픽셀 비교로 확인).
+     같은 날 `/admin` 도 `CaseInbox` 로 바꿈(아래) → **`InboxView` 목록은 지난 문의함만 쓴다**.
    - 교사 화면 글자 "확인 중" → "답변 대기"(TEACHER_REVIEWING, DB 값 그대로). 교사 휴대폰(760px 이하) 상단은 두 줄 + 계정 버튼(`AccountMenu`, 로그아웃). Tailwind `max-[761px]` = 760px 이하.
    - 확인: 가짜 데이터로 1440·900·390·320px, 버튼 4개·0건·긴 제목·반복·검색·키보드 초점, tsc·eslint·build. 실제 로그인 화면은 아직 안 봄.
+
+- 민원대응팀 메모 + 이관받은 문의 우선 표시 (2026-12-24 사용자 요청) — `0016_team_notes.sql` (여러 번 실행 가능, 실제 Supabase 적용됨 — 사용자가 실행했다고 함, 2026-12-24. 0012 를 다시 실행하면 0016 도 다시)
+   - `add_case_note`: 교장·교감 → 담임·민원대응팀(그대로), 민원대응팀 → 담임·교장교감(이미 공유된 문의만). 화면 기준은 `noteTargets`(src/lib/cases.ts). 0016 전 DB 면 민원대응팀 메모는 저장되지 않고 오류 문구.
+   - 민원대응팀 목록: 이관받아 직접 답변할 문의를 "우리 팀이 답변할 문의"로 맨 위에 모음(진한 보라 "이관받은 문의", "답변 필요"). 교장·교감 목록은 그대로.
+   - 이관받은 문의를 교장·교감에게 공유하는 것은 원래 됨(`escalate_case`). Level 3 은 자동 공유라 버튼이 없음 → 그때는 메모로 알림. 권한 점검 228개(PGlite 빈 DB·시연 데이터 통과, 0016 을 빼면 2개 실패).
+   - 깔끔한 통계 시안 `design/stats-clean/stats-clean.html`(GitHub 안 올림, 눌러 볼 수 있음, **앱에는 적용 안 함** — 2026-12-24 사용자 결정: 통계는 지금 입체 화면 그대로). 숫자를 누르면 공유받은 문의만 열고 나머지는 건수만.
+
+- 관리자 업무함도 교사처럼 + 새 메모 + Level 2 표시 (2026-12-24 사용자 요청) — `0017_new_notes.sql` (여러 번 실행 가능, 실제 Supabase 적용 2026-12-24, 칸·예전 열람 시각 채워짐 확인. 0003·0004 를 다시 실행하면 0017 도 다시)
+   - `/admin` = `CaseInbox mode="admin"`: 숫자 버튼 4개(미확인/답변 대기/답변 완료/전체 — 내가 열었는지 `myViewedAt` 기준), 예전 숫자 카드(Kpi)와 긴 설명은 뺌. 제목은 "새로 공유된 문의가 N건", 민원대응팀에 이관 문의가 있으면 "직접 답변할 문의가 N건". 특이민원 후보 표시는 목록에서 빠지고 상세에만. 휴대폰 상단도 교사와 같음(`TeacherShell`).
+   - 카드에 Level 2·3 표시(Level 1 은 없음). **Level 색 = 1 초록 · 2 노랑 · 3 빨강** (사용자 선택): 통계 `stat-lv1~3`(stats.css, SchoolStats LEVELS), 목록 카드 `levelChip`(risk.ts)은 1 초록 · 2 노랑 · **3 주황** — 카드에는 빨강을 쓰지 않음(사용자 결정). Level 이 아닌 막대는 `stat-mid/dark/warm`.
+   - 새 메모: `assignments.last_viewed_at`(마지막으로 연 때, `open_case` 가 기록) 뒤에 내 역할 앞으로 온 메모 → 카드 "새 메모" + 숫자 버튼에 보라 점 + 상세 [새 메모 N건 보기]. 기준 `newNotesOf`(src/lib/cases.ts). 열면 사라짐. 담임·민원대응팀·교장교감 모두. 0017 전 DB 면 표시만 안 나옴.
+   - 권한 점검 231개(PGlite 빈 DB·시연 데이터 통과, 0017 을 빼면 1개 실패).
+   - 입체 효과만 뺀 통계 시안 `design/stats-clean/stats-flat.html`(지금 화면과 바꿔 보기, 앱에는 적용 안 함 — 2026-12-24 사용자 결정: 지금 입체 화면 그대로). 나중에 적용한다면 `stats.css` 와 `StatsCharts` 도넛 그림자만 고치면 됨.
 
 - 1학년 테스트 계정 (2026-11-29 사용자 요청, 처음엔 1·2학년이었으나 "6학년까지 다 만들 수는 없으니 1학년만"으로 줄임) — `supabase/seed_grade1.sql` (여러 번 실행 가능, seed_test·seed_admin 다음)
    - parent3(이서윤, 1학년 1반) / teacher3(1학년 1반 담임) / admin3(1학년 부장, MANAGER) @example.com.

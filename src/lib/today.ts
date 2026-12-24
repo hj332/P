@@ -14,6 +14,12 @@ function md(d: Date) {
   return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일(${WEEKDAYS[d.getUTCDay()]})`;
 }
 
+// "12월 24일 (목)" — 업무함 제목 위
+export function todayLabel(now = new Date()) {
+  const d = kstDate(now);
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${WEEKDAYS[d.getUTCDay()]})`;
+}
+
 export function todayInfo(now = new Date()) {
   const today = kstDate(now);
   const dow = today.getUTCDay();

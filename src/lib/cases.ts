@@ -78,6 +78,20 @@ export function canWriteReply(c: { status: string; transferredAt: string | null 
   return false;
 }
 
+// 관리자가 [메모 남기기]로 메모를 보낼 수 있는 사람 (DB 함수 add_case_note 와 같은 기준, 0016)
+//   교장·교감: 담임·민원대응팀 / 민원대응팀: 담임, 그리고 이미 공유된 문의면 교장·교감
+export function noteTargets(c: { sharedAdminAt: string | null }, viewerRole: string): NoteTarget[] {
+  if (viewerRole === "ADMIN") return ["TEACHER", "MANAGER"];
+  if (viewerRole === "MANAGER") return c.sharedAdminAt ? ["TEACHER", "ADMIN"] : ["TEACHER"];
+  return [];
+}
+
+// 나에게 온 메모 중 마지막으로 연 뒤에 온 것 → 목록의 "새 메모" (0017). undefined = 0017 전 DB 라 알 수 없음 → 표시하지 않는다.
+export function newNotesOf(notes: ShareNote[], lastViewedAt: string | null | undefined, viewerRole: string) {
+  if (lastViewedAt === undefined) return [];
+  return notes.filter((n) => n.target === viewerRole && (!lastViewedAt || Date.parse(n.createdAt) > Date.parse(lastViewedAt)));
+}
+
 export function hasReply(status: string | null | undefined) {
   return status === "RESOLVED" || status === "CLOSED";
 }

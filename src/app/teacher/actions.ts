@@ -3,7 +3,7 @@
 import { requireRole } from "@/lib/auth";
 import { draftTeacherReply } from "@/lib/ai/reply-draft";
 import { geminiFailMessage } from "@/lib/ai/gemini";
-import { REPLY_MAX, type ShareTarget } from "@/lib/cases";
+import { REPLY_MAX, type NoteTarget, type ShareTarget } from "@/lib/cases";
 import { parseSummary } from "@/lib/summary";
 
 // 교사 업무함의 서버 함수. 전부 "로그인한 교사 권한(RLS)"으로 동작한다.
@@ -76,12 +76,13 @@ export async function escalateCase(caseId: string, target: ShareTarget, note = "
   return { ok: true };
 }
 
-// [메모 남기기] 교장·교감이 공유받은 문의에 담임(TEACHER)·민원대응팀(MANAGER) 앞으로 메모를 남긴다 (DB 함수 add_case_note).
+// [메모 남기기] 공유받은 문의에 메모를 남긴다 (DB 함수 add_case_note, 0016).
+//   교장·교감 → 담임(TEACHER)·민원대응팀(MANAGER) / 민원대응팀 → 담임·교장교감(ADMIN, 이미 공유된 문의만)
 // 민원대응팀 앞 메모는 아직 민원대응팀과 공유되지 않은 문의라면 민원대응팀에도 공유된다.
-export async function addCaseNote(caseId: string, target: "TEACHER" | "MANAGER", note: string): Promise<TeacherActionResult> {
-  const { supabase } = await requireRole(["ADMIN"]);
+export async function addCaseNote(caseId: string, target: NoteTarget, note: string): Promise<TeacherActionResult> {
+  const { supabase, profile } = await requireRole(["ADMIN", "MANAGER"]);
   if (!UUID.test(caseId)) return { ok: false, error: "문의를 찾을 수 없어요." };
-  if (target !== "TEACHER" && target !== "MANAGER") return { ok: false, error: "메모 받을 선생님을 골라 주세요." };
+  if (!["TEACHER", profile.role === "ADMIN" ? "MANAGER" : "ADMIN"].includes(target)) return { ok: false, error: "메모 받을 선생님을 골라 주세요." };
   const memo = note.trim();
   if (!memo) return { ok: false, error: "메모 내용을 입력해 주세요." };
   if (memo.length > 1000) return { ok: false, error: "메모는 1000자까지 쓸 수 있어요." };

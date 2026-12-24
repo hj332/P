@@ -41,9 +41,9 @@ export const FLAG_LABEL: Record<string, string> = {
 
 export const isSpecialFlag = (f: string) => f.startsWith("SPECIAL_");
 
-// DESIGN.md 3장: 상태색은 항상 아이콘·라벨과 함께. 민원·관리자 총괄=warn, 상담=ok ("고위험 후보" 구분은 0013 에서 없앰)
+// DESIGN.md 3장: 상태색은 항상 아이콘·라벨과 함께. 목록 카드: 1 초록 · 2 노랑 · 3 주황 — 통계 그래프의 Level 3 은 빨강이지만 카드에는 빨강을 쓰지 않는다 (사용자 결정 2026-12-24) ("고위험 후보" 구분은 0013 에서 없앰)
 export function levelChip(r: Risk) {
-  const tone = r.level >= 2 ? "bg-warn-bg text-warn-fg" : "bg-ok-bg text-ok-fg";
+  const tone = r.level >= 3 ? "bg-warn-bg text-warn-fg" : r.level === 2 ? "bg-[#FDF0C4] text-[#6B4700]" : "bg-ok-bg text-ok-fg";
   return { text: `Level ${r.level} · ${LEVEL_LABEL[r.level] ?? ""}`, tone };
 }
 

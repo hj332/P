@@ -1010,6 +1010,19 @@ begin
     select count(*) into n from public.case_share_notes where case_id = v_case6 and target = 'MANAGER';
     r := r || jsonb_build_object('t','민원대응팀: 담임의 이관 메모가 보임','want','1','got',n::text);
     begin
+      perform public.add_case_note(v_case6, 'ADMIN', '[점검] 공유 전 메모');
+      r := r || jsonb_build_object('t','민원대응팀: 교장·교감과 공유 전인 문의에 교장·교감 앞 메모','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','민원대응팀: 교장·교감과 공유 전인 문의에 교장·교감 앞 메모','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    begin
+      perform public.escalate_case(v_case6, 'ADMIN', '[점검] 이관받은 문의를 교장·교감과 공유');
+      select count(*) into n from public.cases where id = v_case6 and shared_admin_at is not null and transferred_at is not null;
+      r := r || jsonb_build_object('t','민원대응팀: 이관받은 문의를 교장·교감과 공유','want','1','got',n::text);
+    exception when others then
+      r := r || jsonb_build_object('t','민원대응팀: 이관받은 문의를 교장·교감과 공유','want','1','got','실패','d',sqlerrm);
+    end;
+    begin
       perform public.reply_to_case(v_case6, '[점검] 민원대응팀 답변');
       select count(*) into n from public.cases where id = v_case6 and status = 'RESOLVED';
       r := r || jsonb_build_object('t','민원대응팀: 이관받은 문의에 답변 → 답변 완료','want','1','got',n::text);
@@ -1031,19 +1044,54 @@ begin
     r := r || jsonb_build_object('t','민원대응팀: 교장·교감이 남긴 메모가 보임','want','1','got',n::text);
     begin
       perform public.add_case_note(v_case3, 'TEACHER', '[점검] 민원대응팀 메모');
-      r := r || jsonb_build_object('t','민원대응팀: 메모 남기기 함수 (교장·교감만)','want','막힘','got','통과됨');
+      r := r || jsonb_build_object('t','민원대응팀: 공유받은 문의에 담임 앞 메모 남기기 (0016)','want','성공','got','성공');
     exception when others then
-      r := r || jsonb_build_object('t','민원대응팀: 메모 남기기 함수 (교장·교감만)','want','막힘','got','막힘','d',sqlerrm);
+      r := r || jsonb_build_object('t','민원대응팀: 공유받은 문의에 담임 앞 메모 남기기 (0016)','want','성공','got','실패','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_note(v_case3, 'ADMIN', '[점검] 민원대응팀 → 교장·교감 메모');
+      r := r || jsonb_build_object('t','민원대응팀: 공유된 문의에 교장·교감 앞 메모 남기기 (0016)','want','성공','got','성공');
+    exception when others then
+      r := r || jsonb_build_object('t','민원대응팀: 공유된 문의에 교장·교감 앞 메모 남기기 (0016)','want','성공','got','실패','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_note(v_case3, 'MANAGER', '[점검] 자기 자신 메모');
+      r := r || jsonb_build_object('t','민원대응팀: 민원대응팀 자신에게 메모','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','민원대응팀: 민원대응팀 자신에게 메모','want','막힘','got','막힘','d',sqlerrm);
+    end;
+    begin
+      perform public.add_case_note(v_case, 'TEACHER', '[점검] 공유 안 된 문의에 메모');
+      r := r || jsonb_build_object('t','민원대응팀: 공유받지 않은 문의에 메모','want','막힘','got','통과됨');
+    exception when others then
+      r := r || jsonb_build_object('t','민원대응팀: 공유받지 않은 문의에 메모','want','막힘','got','막힘','d',sqlerrm);
     end;
 
     reset role; perform pg_temp.login(v_t1);
     select count(*) into n from public.case_share_notes where case_id = v_case2 and target = 'TEACHER';
     r := r || jsonb_build_object('t','담임1: 교장·교감이 남긴 담임 앞 메모가 보임','want','1','got',n::text);
+    -- 0017: 마지막으로 연 때 ("새 메모" 기준). 예전에 열었던 것으로 바꿔 두고 다시 연다
+    begin
+      reset role;
+      update public.assignments set last_viewed_at = '2020-01-01' where case_id = v_case2;
+      perform pg_temp.login(v_t1);
+      perform public.open_case(v_case2);
+      select count(*) into n from public.assignments where case_id = v_case2 and last_viewed_at = now();
+      r := r || jsonb_build_object('t','담임1: 다시 열면 마지막으로 연 때가 바뀜 (0017)','want','1','got',n::text);
+      select count(*) into n from public.assignments where case_id = v_case2 and assignee_id <> v_t1;
+      r := r || jsonb_build_object('t','담임1: 다른 사람이 언제 열었는지는 안 보임','want','0','got',n::text);
+      reset role;
+      select count(*) into n from public.assignments where case_id = v_case2 and assignee_id <> v_t1 and last_viewed_at <> '2020-01-01';
+      r := r || jsonb_build_object('t','담임1이 열어도 다른 사람의 열람 시각은 그대로 (0017)','want','0','got',n::text);
+    exception when others then
+      r := r || jsonb_build_object('t','담임1: 다시 열면 마지막으로 연 때가 바뀜 (0017)','want','1','got','실패','d',sqlerrm);
+    end;
+    reset role; perform pg_temp.login(v_t1);
     begin
       perform public.add_case_note(v_case2, 'MANAGER', '[점검] 담임 메모');
-      r := r || jsonb_build_object('t','담임1: 메모 남기기 함수 (교장·교감만)','want','막힘','got','통과됨');
+      r := r || jsonb_build_object('t','담임1: 메모 남기기 함수 (관리자만)','want','막힘','got','통과됨');
     exception when others then
-      r := r || jsonb_build_object('t','담임1: 메모 남기기 함수 (교장·교감만)','want','막힘','got','막힘','d',sqlerrm);
+      r := r || jsonb_build_object('t','담임1: 메모 남기기 함수 (관리자만)','want','막힘','got','막힘','d',sqlerrm);
     end;
 
     reset role; perform pg_temp.login(v_pa);

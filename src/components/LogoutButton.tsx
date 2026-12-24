@@ -15,7 +15,7 @@ export function useLogout(to: string) {
   return [pending, logout] as const;
 }
 
-// 로그아웃 버튼 (학부모·교사 화면 공통). 휴대폰 교사 화면은 teacher/AccountMenu.
+// 로그아웃 버튼 (학부모·교사 화면 공통). 휴대폰 교사·관리자 화면은 teacher/AccountMenu.
 // to: 로그아웃 뒤 갈 곳 (기본 로그인 화면, 첫 화면에서는 "/")
 export function LogoutButton({ userName, to = "/login" }: { userName: string; to?: string }) {
   const [pending, logout] = useLogout(to);
